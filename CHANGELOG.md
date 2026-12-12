@@ -46,7 +46,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 - `lidc check --results GLOB` (and `results` on `lid_check`) reads JUnit XML test results and reports, as
   `proven-coverage` findings, each `[x]` spec whose citing tests fail (error) or have no passing result, being
   skipped or never run (warning). Test cases are joined to cited test files by their `file` attribute, or by
-  `classname` when there is none.
+  `classname` when there is none. A glob searches hidden and ignored directories but not `.git` or `node_modules`
+  unless it names them.
 - `lidc check --base REV` (and `base` on `lid_check`) compares the project with the same project at a git revision
   and reports, as `lost-links` warnings, specs that were `[x]` and cited there but are now `[ ]`, `[D]` or deleted
   and cited by nothing, so flipping a marker or deleting a spec with its citations no longer silences the checks.

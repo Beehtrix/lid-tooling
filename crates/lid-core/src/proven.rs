@@ -43,23 +43,50 @@ fn path_suffix(whole: &str, part: &str) -> bool {
                 .is_some_and(|head| head.ends_with('/')))
 }
 
-/// Whether `case` reports on the test file at root-relative `rel`.
-fn belongs_to(case: &TestCase, rel: &str) -> bool {
-    if let Some(file) = case.file.as_deref().filter(|f| !f.is_empty()) {
-        let file = normalize(file);
-        // A runner may write the path relative to a subdirectory, or absolute.
-        return path_suffix(rel, &file) || path_suffix(&file, rel);
+/// What a JUnit case says about its test file, normalised once per case
+/// rather than once per citation it is compared with.
+enum CaseFile {
+    /// The `file` attribute, when not empty.
+    File(String),
+    /// Each leading run of the `classname`'s segments (split at `.`, `::`
+    /// and `$`) as a path. The classname may name a class inside the file
+    /// (a nested Java class, a pytest test class), so any leading run of its
+    /// segments may be the file.
+    Class(Vec<String>),
+    /// Neither: the case reports on no file.
+    Unknown,
+}
+
+impl CaseFile {
+    fn of(case: &TestCase) -> Self {
+        if let Some(file) = case.file.as_deref().filter(|f| !f.is_empty()) {
+            Self::File(normalize(file))
+        } else if let Some(class) = &case.classname {
+            let class = class.replace("::", ".").replace('$', ".");
+            let segments: Vec<&str> = class.split('.').filter(|s| !s.is_empty()).collect();
+            Self::Class(
+                (1..=segments.len())
+                    .map(|n| segments[..n].join("/"))
+                    .collect(),
+            )
+        } else {
+            Self::Unknown
+        }
     }
-    let Some(class) = &case.classname else {
-        return false;
-    };
-    let class = class.replace("::", ".").replace('$', ".");
-    let segments: Vec<&str> = class.split('.').filter(|s| !s.is_empty()).collect();
-    let stem = Path::new(rel).with_extension("");
-    let stem = stem.to_string_lossy().replace('\\', "/");
-    // The classname may name a class inside the file (a nested Java class, a
-    // pytest test class), so any leading run of its segments may be the file.
-    (1..=segments.len()).any(|n| path_suffix(&stem, &segments[..n].join("/")))
+
+    /// Whether the case reports on the test file at root-relative `rel`.
+    fn belongs_to(&self, rel: &str) -> bool {
+        match self {
+            // A runner may write the path relative to a subdirectory, or absolute.
+            Self::File(file) => path_suffix(rel, file) || path_suffix(file, rel),
+            Self::Class(runs) => {
+                let stem = Path::new(rel).with_extension("");
+                let stem = stem.to_string_lossy().replace('\\', "/");
+                runs.iter().any(|run| path_suffix(&stem, run))
+            }
+            Self::Unknown => false,
+        }
+    }
 }
 
 static TEST_NAME: LazyLock<Regex> = LazyLock::new(|| {
@@ -231,6 +258,19 @@ fn cases_naming<'a>(in_file: &[&'a TestCase], test: &str) -> Vec<&'a TestCase> {
 pub fn proven_coverage(repo: &LidRepo, cases: &[TestCase]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let all_cited = cited_tests(repo);
+    let keyed: Vec<(CaseFile, &TestCase)> = cases.iter().map(|c| (CaseFile::of(c), c)).collect();
+    // The cases of each cited test file, computed once per file: a file
+    // cited by many specs is matched against the results only once.
+    let mut cases_of_file: BTreeMap<&str, Vec<&TestCase>> = BTreeMap::new();
+    for c in all_cited.values().flatten() {
+        cases_of_file.entry(c.rel.as_str()).or_insert_with(|| {
+            keyed
+                .iter()
+                .filter(|(key, _)| key.belongs_to(&c.rel))
+                .map(|(_, case)| *case)
+                .collect()
+        });
+    }
     for file in &repo.specs {
         for spec in &file.specs {
             if spec.status != SpecStatus::Implemented {
@@ -244,17 +284,16 @@ pub fn proven_coverage(repo: &LidRepo, cases: &[TestCase]) -> Vec<Finding> {
             let mut passed = false;
             let mut skipped = false;
             for c in cited {
-                let in_file: Vec<&TestCase> = cases
-                    .iter()
-                    .filter(|case| belongs_to(case, &c.rel))
-                    .collect();
+                let in_file = cases_of_file
+                    .get(c.rel.as_str())
+                    .map_or(&[][..], Vec::as_slice);
                 let by_name = c
                     .test
                     .as_deref()
-                    .map(|t| cases_naming(&in_file, t))
+                    .map(|t| cases_naming(in_file, t))
                     .unwrap_or_default();
                 let by_file = by_name.is_empty();
-                for case in if by_file { in_file } else { by_name } {
+                for &case in if by_file { in_file } else { by_name.as_slice() } {
                     match case.outcome {
                         Outcome::Failed => {
                             failed.get_or_insert((&c.rel, &case.name, by_file));

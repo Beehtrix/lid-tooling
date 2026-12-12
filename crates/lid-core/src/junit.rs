@@ -137,6 +137,9 @@ pub fn read_results(files: &[PathBuf]) -> Result<Vec<TestCase>, JunitError> {
     Ok(out)
 }
 
+/// Directories a results glob skips unless it names them.
+const PRUNED_DIRS: [&str; 2] = [".git", "node_modules"];
+
 fn is_glob(s: &str) -> bool {
     s.contains(['*', '?', '[', '{'])
 }
@@ -145,7 +148,8 @@ fn is_glob(s: &str) -> bool {
 /// without glob characters names one file; `*` matches within a path
 /// component and `**` across them. Hidden and ignored files are searched
 /// too: results usually live under an ignored build directory. Symbolic
-/// links are followed.
+/// links are followed. A glob does not descend into `.git` or
+/// `node_modules` unless it names them.
 ///
 /// # Errors
 /// An invalid pattern, one that matches no file, or a directory the search
@@ -200,10 +204,20 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
             pattern: pattern.to_owned(),
         });
     }
+    // `.git` and `node_modules` hold no results of this project's run and
+    // can be large: they are searched only when the pattern names them.
+    let pruned: Vec<&str> = PRUNED_DIRS
+        .into_iter()
+        .filter(|d| !full.components().any(|c| c.as_os_str() == *d))
+        .collect();
     let mut files = Vec::new();
     for entry in ignore::WalkBuilder::new(&walk_root)
         .standard_filters(false)
         .follow_links(true)
+        .filter_entry(move |e| {
+            !(e.file_type().is_some_and(|t| t.is_dir())
+                && pruned.iter().any(|d| e.file_name() == *d))
+        })
         .build()
     {
         // A directory the walk cannot read may hold results; leaving them out
@@ -457,5 +471,40 @@ mod tests {
         let got = expand(root, "r/**/*.xml");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(got, Err(JunitError::Walk { .. })), "{got:?}");
+    }
+
+    #[test]
+    fn expand_skips_git_and_node_modules_unless_the_pattern_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for p in [
+            "target/a.xml",
+            ".git/b.xml",
+            "web/node_modules/pkg/c.xml",
+            ".cache/d.xml",
+        ] {
+            let path = root.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let rel = |v: Vec<PathBuf>| -> Vec<String> {
+            v.into_iter()
+                .map(|p| {
+                    p.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect()
+        };
+        assert_eq!(
+            rel(expand(root, "**/*.xml").unwrap()),
+            [".cache/d.xml", "target/a.xml"]
+        );
+        assert_eq!(
+            rel(expand(root, "web/node_modules/**/*.xml").unwrap()),
+            ["web/node_modules/pkg/c.xml"]
+        );
+        assert_eq!(rel(expand(root, ".git/*.xml").unwrap()), [".git/b.xml"]);
     }
 }

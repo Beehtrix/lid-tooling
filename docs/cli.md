@@ -220,7 +220,8 @@ error. For each `[x]` spec
 a test cites, a failing case in one of its test files is a [`proven-coverage`](checks.md#proven-coverage) error; no
 matching case, or only skipped ones, is a warning; a passing case proves it. The findings are added to the checks
 `--only` selects and go through baselines and `--fail-on` like any other. Quote a glob so the shell does not expand it.
-A pattern that matches no file, or a file that is not JUnit XML, is an error (exit 2).
+A glob searches hidden and ignored directories, where build output usually lives, but not `.git` or `node_modules`
+unless it names them (`'web/node_modules/**/*.xml'`). A pattern that matches no file, or a file that is not JUnit XML, is an error (exit 2).
 
 ## lidc status
 
