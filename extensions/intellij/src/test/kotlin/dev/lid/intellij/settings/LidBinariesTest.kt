@@ -66,6 +66,15 @@ class LidBinariesTest {
     }
 
     @Test
+    fun `init output is escaped for the notification and keeps its line breaks`() {
+        assertEquals("a &lt;b&gt; &amp; c<br>line2", InitProjectAction.html("a <b> & c\nline2"))
+        assertEquals(
+            "/work/R&amp;D &lt;tmp&gt; looks like an existing LID project",
+            InitProjectAction.html("/work/R&D <tmp> looks like an existing LID project"),
+        )
+    }
+
+    @Test
     fun `init passes on success output`() {
         val lidc = executable("lidc", "echo Initialized")
         assertEquals(InitProjectAction.InitResult.Ok("Initialized"), InitProjectAction.runLidcInit(lidc.path, dir))

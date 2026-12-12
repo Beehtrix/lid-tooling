@@ -106,6 +106,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   the language allows it, a Go or JavaScript `` `…` `` string, following `${…}` and regex literals) is no longer read
   as a citation. A `# @spec` line in a Python docstring still cites, as before, and every line of a `/* … */`
   comment counts whether or not it starts with `*`. Editor highlighting follows the same rule.
+- IntelliJ: **Initialize LID Project** shows `lidc`'s output as text. A project path with `<` or `&` in it lost part
+  of the message to HTML, and the output's line breaks collapsed.
 
 ## [0.5.0]
 
