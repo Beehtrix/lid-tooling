@@ -323,6 +323,16 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
         "imports AGENTS.md"
     };
     let lid_block = format!("LID v{} instruction file", lid_core::scaffold::LID_VERSION);
+    // Only the note depends on it: an AGENTS.md that cannot be read is
+    // reported as having no LID block, which this run did not add either.
+    let has_block = !agents_created
+        && fs::read_to_string(dir.join("AGENTS.md"))
+            .is_ok_and(|text| lid_core::scaffold::has_lid_block(&text));
+    let agents_kept_note = if has_block {
+        "left unchanged; already has the LID block"
+    } else {
+        "left unchanged; LID block not added"
+    };
     let rows = [
         InitRow::new(
             "docs/arrows/index.yaml".to_owned(),
@@ -352,7 +362,7 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
             "AGENTS.md".to_owned(),
             agents_created,
             lid_block,
-            "left unchanged; LID block not added".to_owned(),
+            agents_kept_note.to_owned(),
         ),
         InitRow::new(
             "CLAUDE.md".to_owned(),

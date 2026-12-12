@@ -38,7 +38,7 @@ It creates:
 - `docs/arrows/<segment>/overview.md`, an arrow doc whose `## References` lists the two intent files;
 - `docs/intent/<segment>/<segment>-specs.md` with `prefix:` frontmatter;
 - `docs/intent/<segment>/<segment>-design.md`, with an empty `## Decisions & Alternatives` table. Until you add a row, `lidc check` reports it as an `lld-decisions` info, so a fresh project passes `--fail-on warning`;
-- `AGENTS.md` with the LID instruction block (LID 1.4.7), and `CLAUDE.md`. On Unix `CLAUDE.md` is a symlink to `AGENTS.md`; elsewhere it is a one-line file containing `@AGENTS.md`. Either file is left alone if it already exists.
+- `AGENTS.md` with the LID instruction block (LID 1.4.7), and `CLAUDE.md`. On Unix `CLAUDE.md` is a symlink to `AGENTS.md`; elsewhere it is a one-line file containing `@AGENTS.md`. Either file is left alone if it already exists; the summary then says whether `AGENTS.md` already has the LID block (a `## LID` or `## Linked-Intent Development` heading) or the block was not added, in which case copy it in by hand.
 
 `init` fails if `docs/arrows/index.yaml` already exists. Any of the other files that already exist are left as they are, and the summary lists them under **Kept (already existed)** instead of **Created**. Before writing anything, it checks that the segment name is lowercase kebab-case (`core`, `payment-gateway`) and that the prefix is upper-case groups (`AUTH`, `PAYMENT-GATEWAY`); either one wrong is an error (exit 2).
 

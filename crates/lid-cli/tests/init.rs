@@ -198,6 +198,31 @@ fn init_reports_an_existing_agents_md_as_kept() {
     );
 }
 
+// @spec CLI-032
+#[test]
+fn init_reports_an_agents_md_that_has_the_lid_block() {
+    let dir = tempfile::tempdir().unwrap();
+    init_stdout(dir.path());
+    fs::remove_file(dir.path().join("docs/arrows/index.yaml")).unwrap();
+    let agents = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+
+    let stdout = init_stdout(dir.path());
+    let (_, kept) = sections(&stdout);
+
+    let row = kept
+        .lines()
+        .find(|l| l.trim_start().starts_with("AGENTS.md"))
+        .unwrap();
+    assert!(
+        row.ends_with("left unchanged; already has the LID block"),
+        "{stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("AGENTS.md")).unwrap(),
+        agents
+    );
+}
+
 #[test]
 fn init_reports_existing_intent_files_as_kept() {
     let dir = tempfile::tempdir().unwrap();

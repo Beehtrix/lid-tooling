@@ -189,6 +189,16 @@ const AGENTS_MD_TEMPLATE: &str = include_str!("../templates/agents-md-template.m
 /// Navigation row included only when `docs/arrows/` exists.
 const ARROWS_ROW: &str = "| Arrow of intent overlay | `docs/arrows/index.yaml` and per-segment docs in `docs/arrows/` |\n";
 
+/// Whether an instruction file's `text` already holds the LID block: the
+/// `## LID` heading the upstream template opens it with, or its
+/// `## Linked-Intent Development` section.
+#[must_use]
+pub fn has_lid_block(text: &str) -> bool {
+    text.lines()
+        .map(str::trim_end)
+        .any(|l| l == "## LID" || l.starts_with("## Linked-Intent Development"))
+}
+
 /// Render the instruction file for the project at `root`.
 fn render_agents_md(root: &Path) -> String {
     let arrows_row = if root.join("docs").join("arrows").is_dir() {
@@ -376,6 +386,16 @@ mod tests {
         assert!(content.contains("Memory vs. intent."));
         assert!(content.contains("Version: 1.4.7"));
         assert!(dir.path().join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn the_scaffolded_instruction_file_has_the_lid_block() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(has_lid_block(&render_agents_md(dir.path())));
+        assert!(has_lid_block(
+            "# Project\n\nNotes.\n\n## LID\n- Mode: Full\n"
+        ));
+        assert!(!has_lid_block("# Project\n\nWe use LID here.\n### LID\n"));
     }
 
     fn scaffolded_agents_md(with_arrows: bool) -> String {

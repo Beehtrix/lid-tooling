@@ -30,3 +30,4 @@ prefix: CLI
 - [x] **CLI-029**: Where index.yaml sets settings.base, when lidc check is run with neither --base nor --no-base, and with no --only that leaves out lost-links, it shall add the lost-links findings against that revision, and exit 2 when it names no commit.
 - [x] **CLI-030**: When lidc check is given --results or --base, it shall use them instead of settings.results or settings.base.
 - [x] **CLI-031**: If lidc fix --apply cannot write a fix, then it shall exit 2 with an error naming that fix and every fix written before it.
+- [x] **CLI-032**: When lidc init keeps an existing AGENTS.md, it shall say whether the file already has the LID block (a `## LID` or `## Linked-Intent Development` heading) or the block was not added.
