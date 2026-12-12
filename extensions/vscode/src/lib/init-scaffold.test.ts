@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 import { ScaffoldFs, scaffoldFiles, validateSegmentName, writeScaffold } from './init-scaffold';
 
 function memFs(files: Record<string, string>): ScaffoldFs & { files: Record<string, string> } {
@@ -63,5 +66,30 @@ describe('validateSegmentName', () => {
 
     test.each(['-a', 'a-', 'A', '1a', ''])('rejects %p', (v) => {
         expect(validateSegmentName(v)).toMatch(/lowercase letter/);
+    });
+});
+
+describe('scaffoldFiles matches lid-core', () => {
+    // The stubs lid-core writes, as its own test pins them
+    // (crates/lid-core/src/scaffold.rs, the_stubs_match_the_shared_fixture).
+    const fixture = JSON.parse(
+        fs.readFileSync(
+            path.resolve(__dirname, '../../../../crates/lid-core/tests/fixtures/scaffold-stubs.json'),
+            'utf8',
+        ),
+    ) as { segment: string; prefix: string; specs: string; design: string; arrow: string };
+    const seg = fixture.segment;
+    const text = (rel: string) => scaffoldFiles(seg).find((f) => f.rel === rel)?.text;
+
+    test('the specs file, with the prefix lidc init derives', () => {
+        expect(text(`docs/intent/${seg}/${seg}-specs.md`)).toBe(fixture.specs);
+    });
+
+    test('the design doc', () => {
+        expect(text(`docs/intent/${seg}/${seg}-design.md`)).toBe(fixture.design);
+    });
+
+    test('the arrow doc', () => {
+        expect(text(`docs/arrows/${seg}/overview.md`)).toBe(fixture.arrow);
     });
 });

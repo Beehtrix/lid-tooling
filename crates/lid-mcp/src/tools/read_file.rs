@@ -122,13 +122,11 @@ pub async fn lid_append_to_design_doc(
         }
         // The design doc `lidc init` scaffolds, so lld-decisions reads the
         // decisions table it expects.
-        let header = format!(
-            "# {seg} design\n\n## Overview\n\n<!-- Describe the design for {seg} here. -->\n\n\
-             ## Decisions & Alternatives\n\n\
-             | Decision | Chosen | Alternatives | Rationale |\n\
-             | --- | --- | --- | --- |\n\n"
+        let body = format!(
+            "{}\n{}\n",
+            lid_core::scaffold::design_stub(&seg),
+            input.content
         );
-        let body = format!("{}{}\n", header, input.content);
         atomic_write(&design_path, &body)
             .await
             .map_err(ErrorData::from)?;

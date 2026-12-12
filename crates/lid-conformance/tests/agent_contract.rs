@@ -630,6 +630,11 @@ fn mcp_append_to_design_doc_stub_matches_init_scaffold() {
         ),
         "{doc}"
     );
+    // The whole stub, so its title and Overview cannot drift from init's.
+    assert!(
+        doc.starts_with(&lid_core::scaffold::design_stub("task")),
+        "{doc}"
+    );
     assert!(doc.ends_with("Some notes.\n"), "{doc}");
 }
 

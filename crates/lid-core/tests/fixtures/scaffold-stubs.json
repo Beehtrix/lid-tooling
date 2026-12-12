@@ -1,0 +1,7 @@
+{
+  "segment": "payment-gateway",
+  "prefix": "PAYMENT-GATEWAY",
+  "specs": "---\nprefix: PAYMENT-GATEWAY\n---\n\n# payment-gateway specs\n",
+  "design": "# payment-gateway design\n\n## Overview\n\n<!-- Describe the design for payment-gateway here. -->\n\n## Decisions & Alternatives\n\n| Decision | Chosen | Alternatives | Rationale |\n| --- | --- | --- | --- |\n",
+  "arrow": "# payment gateway\n\n## Overview\n\n<!-- Describe the payment-gateway segment here. -->\n\n## References\n\n### LLD\n- `docs/intent/payment-gateway/payment-gateway-design.md`\n\n### EARS\n- `docs/intent/payment-gateway/payment-gateway-specs.md`\n"
+}

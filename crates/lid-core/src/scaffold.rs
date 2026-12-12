@@ -87,18 +87,11 @@ pub fn scaffold_intent_dir(
     let files = [
         (
             intent_dir.join(format!("{segment_id}-specs.md")),
-            format!("---\nprefix: {spec_prefix}\n---\n\n# {segment_id} specs\n"),
+            specs_stub(segment_id, spec_prefix),
         ),
         (
             intent_dir.join(format!("{segment_id}-design.md")),
-            format!(
-                "# {segment_id} design\n\n\
-                 ## Overview\n\n\
-                 <!-- Describe the design for {segment_id} here. -->\n\n\
-                 ## Decisions & Alternatives\n\n\
-                 | Decision | Chosen | Alternatives | Rationale |\n\
-                 | --- | --- | --- | --- |\n"
-            ),
+            design_stub(segment_id),
         ),
     ];
 
@@ -155,25 +148,54 @@ pub fn scaffold_arrow_doc(
     if let Some(arrow_parent) = arrow_path.parent() {
         std::fs::create_dir_all(arrow_parent)?;
     }
+    std::fs::write(&arrow_path, arrow_doc_stub(segment_id, parent))?;
+    Ok(Some(arrow_path))
+}
+
+// The stub texts below are the one copy every Rust front end scaffolds from
+// (`lidc init`, `lid_init`, `lid_add_segment`, `lid_append_to_design_doc`).
+// VS Code's Initialize Project keeps a TypeScript copy; both are compared
+// with `tests/fixtures/scaffold-stubs.json`.
+
+/// A new segment's `{seg}-specs.md`: the `prefix:` frontmatter and a title.
+#[must_use]
+pub fn specs_stub(segment_id: &str, spec_prefix: &str) -> String {
+    format!("---\nprefix: {spec_prefix}\n---\n\n# {segment_id} specs\n")
+}
+
+/// A new segment's `{seg}-design.md`: an Overview to fill in and the
+/// `Decisions & Alternatives` table `lld-decisions` reads, header only.
+#[must_use]
+pub fn design_stub(segment_id: &str) -> String {
+    format!(
+        "# {segment_id} design\n\n\
+         ## Overview\n\n\
+         <!-- Describe the design for {segment_id} here. -->\n\n\
+         ## Decisions & Alternatives\n\n\
+         | Decision | Chosen | Alternatives | Rationale |\n\
+         | --- | --- | --- | --- |\n"
+    )
+}
+
+/// A new segment's arrow doc, whose `## References` point at its intent
+/// files under `docs/intent/[{parent}/]{seg}/`.
+#[must_use]
+pub fn arrow_doc_stub(segment_id: &str, parent: Option<&str>) -> String {
     let title = segment_id.replace('-', " ");
     let intent_prefix = match parent {
         Some(p) => format!("docs/intent/{p}/{segment_id}/{segment_id}"),
         None => format!("docs/intent/{segment_id}/{segment_id}"),
     };
-    std::fs::write(
-        &arrow_path,
-        format!(
-            "# {title}\n\n\
-             ## Overview\n\n\
-             <!-- Describe the {segment_id} segment here. -->\n\n\
-             ## References\n\n\
-             ### LLD\n\
-             - `{intent_prefix}-design.md`\n\n\
-             ### EARS\n\
-             - `{intent_prefix}-specs.md`\n"
-        ),
-    )?;
-    Ok(Some(arrow_path))
+    format!(
+        "# {title}\n\n\
+         ## Overview\n\n\
+         <!-- Describe the {segment_id} segment here. -->\n\n\
+         ## References\n\n\
+         ### LLD\n\
+         - `{intent_prefix}-design.md`\n\n\
+         ### EARS\n\
+         - `{intent_prefix}-specs.md`\n"
+    )
 }
 
 /// The `linked-intent-dev` plugin version the scaffolded instruction file
@@ -386,6 +408,24 @@ mod tests {
         assert!(content.contains("Memory vs. intent."));
         assert!(content.contains("Version: 1.4.7"));
         assert!(dir.path().join("CLAUDE.md").exists());
+    }
+
+    /// The stubs match `tests/fixtures/scaffold-stubs.json`, which VS Code's
+    /// copy of them is tested against too (`init-scaffold.test.ts`), so the
+    /// two front ends scaffold the same files.
+    #[test]
+    fn the_stubs_match_the_shared_fixture() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scaffold-stubs.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let seg = fixture["segment"].as_str().unwrap();
+        let prefix = fixture["prefix"].as_str().unwrap();
+        assert_eq!(specs_stub(seg, prefix), fixture["specs"].as_str().unwrap());
+        assert_eq!(design_stub(seg), fixture["design"].as_str().unwrap());
+        assert_eq!(
+            arrow_doc_stub(seg, None),
+            fixture["arrow"].as_str().unwrap()
+        );
     }
 
     #[test]
