@@ -64,6 +64,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Changed
 
+- `lid-lsp` answers references, rename and code-action requests, which read every file citing a spec, on a blocking
+  thread, so on a large project they no longer hold up the async workers serving other requests.
 - A `settings.baseline` that `lid-lsp` cannot read is reported as a `schema` error on the `baseline:` line of
   `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):

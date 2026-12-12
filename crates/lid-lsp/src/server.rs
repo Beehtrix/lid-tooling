@@ -436,6 +436,20 @@ impl LidServer {
         Self::with_loader(client, load)
     }
 
+    /// Run `f` on a blocking thread with the server state. For handlers
+    /// that read files from disk (references, rename and code actions read
+    /// every file citing a spec), so a large project does not hold up an
+    /// async worker serving other requests.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&State) -> T + Send + 'static,
+    ) -> Result<T> {
+        let state = Arc::clone(&self.state);
+        tokio::task::spawn_blocking(move || f(&state))
+            .await
+            .map_err(|e| internal(format!("request task failed: {e}")))
+    }
+
     fn with_loader(client: Client, loader: Loader) -> Self {
         Self {
             state: Arc::new(State::new(client, loader)),
@@ -1317,13 +1331,18 @@ impl LanguageServer for LidServer {
         let Some(repo) = self.get_repo(&uri).await else {
             return Ok(None);
         };
-        let actions = handlers::code_action::code_actions(
-            &repo,
-            &self.store,
-            &uri,
-            &doc.text,
-            &params.context.diagnostics,
-        );
+        let diagnostics = params.context.diagnostics;
+        let actions = self
+            .blocking(move |state| {
+                handlers::code_action::code_actions(
+                    &repo,
+                    &state.store,
+                    &uri,
+                    &doc.text,
+                    &diagnostics,
+                )
+            })
+            .await?;
         Ok(Some(actions))
     }
 
@@ -1459,14 +1478,17 @@ impl LanguageServer for LidServer {
         let Some(repo) = self.get_repo(&uri).await else {
             return Ok(None);
         };
-        Ok(handlers::references::references_at_position(
-            &repo,
-            &self.store,
-            Path::new(uri.path()),
-            &doc.text,
-            position,
-            include_declaration,
-        ))
+        self.blocking(move |state| {
+            handlers::references::references_at_position(
+                &repo,
+                &state.store,
+                Path::new(uri.path()),
+                &doc.text,
+                position,
+                include_declaration,
+            )
+        })
+        .await
     }
 
     async fn prepare_rename(
@@ -1495,16 +1517,22 @@ impl LanguageServer for LidServer {
         let Some(repo) = self.get_repo(&uri).await else {
             return Ok(None);
         };
-        match handlers::rename::rename_at_position(
-            &repo,
-            &self.store,
-            Path::new(uri.path()),
-            &doc.text,
-            position,
-            &new_name,
-        ) {
+        let renamed = self
+            .blocking(move |state| {
+                handlers::rename::rename_at_position(
+                    &repo,
+                    &state.store,
+                    Path::new(uri.path()),
+                    &doc.text,
+                    position,
+                    &new_name,
+                )
+                .map_err(|e| e.to_string())
+            })
+            .await?;
+        match renamed {
             Ok(edit) => Ok(Some(edit)),
-            Err(e) => Err(tower_lsp::jsonrpc::Error::invalid_params(e.to_string())),
+            Err(e) => Err(tower_lsp::jsonrpc::Error::invalid_params(e)),
         }
     }
 
@@ -1554,9 +1582,9 @@ mod tests {
         }
     }
 
-    /// A server whose every load panics, as a defect in `load` would, driven
-    /// in process: what it sends the client arrives on the receiver.
-    mod panicking_load {
+    /// A server driven in process: what it sends the client arrives on the
+    /// receiver. `panicking` stands in for a defect in `load`.
+    mod in_process {
         use futures::StreamExt;
         use serde_json::{Value, json};
         use tokio::sync::mpsc;
@@ -1578,9 +1606,9 @@ mod tests {
 
         impl Harness {
             /// Initialize a server on `root` that asks for `lid/checkSummary`.
-            async fn start(root: &Path) -> Self {
+            async fn start(root: &Path, loader: Loader) -> Self {
                 let (service, socket) =
-                    LspService::new(|client| LidServer::with_loader(client, panicking));
+                    LspService::new(|client| LidServer::with_loader(client, loader));
                 let (tx, sent) = mpsc::unbounded_channel();
                 tokio::spawn(socket.for_each(move |msg| {
                     let _ = tx.send(serde_json::to_value(msg).unwrap());
@@ -1630,7 +1658,7 @@ mod tests {
         #[tokio::test]
         async fn a_panicking_discovery_is_a_load_error_in_the_summary() {
             let dir = tempfile::tempdir().unwrap();
-            let mut h = Harness::start(dir.path()).await;
+            let mut h = Harness::start(dir.path(), panicking).await;
             let summary = h.next("lid/checkSummary").await;
             assert_eq!(summary["params"]["status"], "loadError", "{summary}");
             assert_eq!(summary["params"]["errors"], 1, "{summary}");
@@ -1647,7 +1675,7 @@ mod tests {
             )
             .unwrap();
             std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
-            let mut h = Harness::start(dir.path()).await;
+            let mut h = Harness::start(dir.path(), panicking).await;
             h.next("lid/checkSummary").await;
 
             let response = h
@@ -1668,6 +1696,75 @@ mod tests {
             let index = std::fs::read_to_string(arrows.join("index.yaml")).unwrap();
             assert!(index.contains("status: AUDITED"), "{index}");
             h.next("lid/graphChanged").await;
+        }
+
+        /// References and rename read the citing files on a blocking
+        /// thread; they still find a file that is not open.
+        #[tokio::test]
+        async fn references_and_rename_read_closed_citing_files() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let write = |rel: &str, text: &str| {
+                let p = root.join(rel);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            };
+            write(
+                "docs/arrows/index.yaml",
+                "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+            );
+            write("docs/arrows/auth.md", "# auth\n");
+            let specs_text = "# auth\n\n- [x] **AUTH-001**: The system shall log in.\n";
+            write("docs/intent/auth/auth-specs.md", specs_text);
+            write("src/login.rs", "// @spec AUTH-001\nfn login() {}\n");
+            let mut h = Harness::start(&root, load).await;
+            let specs = Url::from_file_path(root.join("docs/intent/auth/auth-specs.md")).unwrap();
+            let cited = Url::from_file_path(root.join("src/login.rs")).unwrap();
+            h.call(
+                Request::build("textDocument/didOpen")
+                    .params(json!({"textDocument": {
+                        "uri": specs, "languageId": "markdown", "version": 1, "text": specs_text,
+                    }}))
+                    .finish(),
+            )
+            .await;
+            let at_id =
+                json!({"textDocument": {"uri": specs}, "position": {"line": 2, "character": 10}});
+
+            let mut params = at_id.clone();
+            params["context"] = json!({"includeDeclaration": false});
+            let refs = h
+                .call(
+                    Request::build("textDocument/references")
+                        .id(2)
+                        .params(params)
+                        .finish(),
+                )
+                .await
+                .unwrap();
+            assert!(refs["result"].is_array(), "{refs}");
+            let uris: Vec<&str> = refs["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l["uri"].as_str().unwrap())
+                .collect();
+            assert_eq!(uris, [cited.as_str()], "{refs}");
+
+            let mut params = at_id;
+            params["newName"] = json!("AUTH-007");
+            let edit = h
+                .call(
+                    Request::build("textDocument/rename")
+                        .id(3)
+                        .params(params)
+                        .finish(),
+                )
+                .await
+                .unwrap();
+            let changes = &edit["result"]["changes"];
+            assert!(changes[cited.as_str()].is_array(), "{edit}");
+            assert!(changes[specs.as_str()].is_array(), "{edit}");
         }
     }
 
