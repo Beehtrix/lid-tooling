@@ -319,6 +319,85 @@ fn copies_of_a_finding_get_the_same_numbered_ids_from_both_front_ends() {
     assert_eq!(*second, format!("{first}-2"));
 }
 
+/// Every `file` and `path` string in `v`, however deep.
+fn path_fields(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|i| path_fields(i, out)),
+        Value::Object(map) => {
+            for (k, val) in map {
+                match val.as_str() {
+                    Some(s) if k == "file" || k == "path" => out.push(s.to_owned()),
+                    _ => path_fields(val, out),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// @spec XS-014
+#[test]
+fn every_query_output_path_is_root_relative() {
+    let dir = tempfile::tempdir().unwrap();
+    with_findings(dir.path());
+    write(dir.path(), "tests/u.rs", "// @spec TASK-001\n");
+    write(
+        dir.path(),
+        "docs/intent/task/decisions/store.md",
+        "# Store\n\nUse a file.\n",
+    );
+    write(dir.path(), "docs/decisions/arch.md", "# Architecture\n");
+    let root = json!(dir.path());
+    let mut m = Mcp::start();
+    let mut outputs: Vec<(String, Value)> = [
+        ("lid_list_specs", json!({"project_root": root})),
+        (
+            "lid_find_spec_references",
+            json!({"project_root": root, "spec_id": "TASK-001"}),
+        ),
+        (
+            "lid_next_spec_id",
+            json!({"project_root": root, "segment_id": "task"}),
+        ),
+        (
+            "lid_get_segment",
+            json!({"project_root": root, "segment_id": "task"}),
+        ),
+        ("lid_search", json!({"project_root": root, "query": "task"})),
+        ("lid_list_decisions", json!({"project_root": root})),
+    ]
+    .into_iter()
+    .map(|(tool, input)| {
+        let r = m.call(tool, &input);
+        assert!(!r.failed(), "{tool}: {}", r.text);
+        (tool.to_owned(), r.json())
+    })
+    .collect();
+    let out = cli::run(&[
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--json",
+        "decisions",
+    ]);
+    outputs.push((
+        "lidc decisions".to_owned(),
+        serde_json::from_slice(&out.stdout).unwrap(),
+    ));
+
+    for (what, v) in &outputs {
+        let mut found = Vec::new();
+        path_fields(v, &mut found);
+        assert_ne!(found.len(), 0, "{what} gave no paths: {v}");
+        for p in found {
+            assert!(
+                !Path::new(&p).is_absolute() && !p.contains('\\'),
+                "{what}: {p} is not root-relative"
+            );
+            assert!(dir.path().join(&p).exists(), "{what}: {p} does not exist");
+        }
+    }
+}
+
 // ── MCP: file tools stay inside the project ───────────────────────────
 
 // @spec MCP-030

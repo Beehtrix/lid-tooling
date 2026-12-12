@@ -68,7 +68,7 @@ pub struct ImpactArgs {
 }
 
 fn rel(repo: &LidRepo, path: &Path) -> String {
-    repo.relative(path).to_string_lossy().replace('\\', "/")
+    repo.display_path(path)
 }
 
 fn print_json(v: &Value) -> Result<ExitCode> {

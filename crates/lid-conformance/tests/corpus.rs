@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lid_conformance::model::{MODEL_CHECKS, Model};
-use lid_conformance::norm::{bag, diff, only, rel, without_lines};
+use lid_conformance::norm::{bag, diff, only, without_lines};
 use lid_conformance::surfaces::{self, cli, mcp::Mcp};
 use serde_json::{Value, json};
 
@@ -194,23 +194,6 @@ fn lidc_json(root: &Path, args: &[&str]) -> (Option<i32>, Value) {
     (out.status.code(), v)
 }
 
-fn relative(root: &Path, mut v: Value) -> Value {
-    match &mut v {
-        Value::Array(items) => items.iter_mut().for_each(|i| *i = relative(root, i.take())),
-        Value::Object(map) => {
-            for (k, val) in map.iter_mut() {
-                if (k == "file" || k == "path") && val.is_string() {
-                    *val = json!(rel(root, val.as_str().unwrap()));
-                } else {
-                    *val = relative(root, val.take());
-                }
-            }
-        }
-        _ => {}
-    }
-    v
-}
-
 /// The oldest `schema_version` lidc must load. Only a refusal of an older one
 /// is skipped: a refusal of this one or newer is lidc losing support.
 const OLDEST_LOADABLE_SCHEMA: u32 = 2;
@@ -340,7 +323,7 @@ fn real_projects_load_and_every_surface_agrees() {
         let mcp_specs = m.call("lid_list_specs", &json!({"project_root": root}));
         q(
             "lidc specs vs lid_list_specs".into(),
-            relative(root, mcp_specs.json()) == all_specs,
+            mcp_specs.json() == all_specs,
             &mut hard,
         );
         for seg in repo.index.arrows.keys().map(ToString::to_string) {
@@ -351,7 +334,7 @@ fn real_projects_load_and_every_surface_agrees() {
             );
             q(
                 format!("next-id {seg}"),
-                (c == Some(0)) != r.failed() && (r.failed() || relative(root, r.json()) == cli_v),
+                (c == Some(0)) != r.failed() && (r.failed() || r.json() == cli_v),
                 &mut hard,
             );
         }
@@ -374,7 +357,7 @@ fn real_projects_load_and_every_surface_agrees() {
                 .unwrap_or_default();
             q(
                 format!("refs {id}"),
-                relative(root, r.json()) == Value::Array(cli_entries),
+                r.json() == Value::Array(cli_entries),
                 &mut hard,
             );
         }

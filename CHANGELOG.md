@@ -99,6 +99,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   all-digit segment (`core-040`) or starts with the file's prefix (`CORE-ABC` in a `CORE` file). Task items such as
   `- [ ] **e2e-tests**: …` or `- [ ] **TODO-NEXT**: …` no longer fail `spec-id-format`, while `**CORE-ABC**` is
   reported however the line is written; the documentation said both and lid-core and the reference model disagreed.
+- **Breaking for MCP clients:** every `file` and `path` lid-mcp returns (`lid_list_specs`, `lid_find_spec_references`,
+  `lid_next_spec_id`, `lid_get_segment`'s `decision_docs`, `lid_search`, `lid_list_decisions`) is relative to the project
+  root and `/`-separated, as the `lidc` query commands already gave them, and so is `lidc decisions --json`'s `path`.
+  Paths in finding messages are `/`-separated on every OS, so a finding without a spec gets the same `id` on Windows.
 - In the editor, `staleness` follows unsaved buffers: editing a stamped spec, or a test block citing it, shows the
   warning before saving, and undoing the edit or closing the buffer unsaved clears it. `lidc` and `lid_check` read the
   files on disk as before.

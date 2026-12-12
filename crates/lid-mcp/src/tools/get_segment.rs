@@ -82,7 +82,7 @@ pub async fn lid_get_segment(
             |d| matches!(&d.scope, DecisionScope::Node { segment } if segment == &segment_lower),
         )
         .map(|d| DecisionSummary {
-            path: d.path.to_string_lossy().into_owned(),
+            path: repo.display_path(&d.path),
             title: d.title.clone(),
         })
         .collect();

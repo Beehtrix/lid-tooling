@@ -31,7 +31,7 @@ pub async fn lid_next_spec_id(
         .map_err(McpToolError::from)?;
     let out = NextSpecId {
         spec_id: id.to_string(),
-        file: file.path.to_string_lossy().into_owned(),
+        file: repo.display_path(&file.path),
     };
     serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
 }

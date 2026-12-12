@@ -1,8 +1,6 @@
 //! The lidc query commands and their lid-mcp twins return the same answer
-//! for the same question, on generated projects.
-//!
-//! MCP keeps lid-core's absolute paths; lidc prints root-relative ones, so
-//! paths are compared after making them relative.
+//! for the same question, on generated projects. Both give root-relative
+//! paths, so their outputs are compared as they are.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -10,7 +8,6 @@ use std::path::Path;
 
 use lid_conformance::generate::{POOL, arb_project, write_project};
 use lid_conformance::model::Model;
-use lid_conformance::norm::rel;
 use lid_conformance::surfaces::{cli, mcp::Mcp};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -33,28 +30,6 @@ fn lidc(root: &Path, args: &[&str]) -> (Option<i32>, Value) {
         )
     });
     (out.status.code(), v)
-}
-
-/// Make every `"file"` / `"path"` value root-relative.
-fn relative(root: &Path, mut v: Value) -> Value {
-    match &mut v {
-        Value::Array(items) => {
-            for i in items.iter_mut() {
-                *i = relative(root, i.take());
-            }
-        }
-        Value::Object(map) => {
-            for (k, val) in map.iter_mut() {
-                if (k == "file" || k == "path") && val.is_string() {
-                    *val = json!(rel(root, val.as_str().unwrap()));
-                } else {
-                    *val = relative(root, val.take());
-                }
-            }
-        }
-        _ => {}
-    }
-    v
 }
 
 fn segments_of(root: &Path) -> Vec<String> {
@@ -94,7 +69,7 @@ proptest! {
             let r = m.call("lid_list_specs", &input);
             prop_assert_eq!(code == Some(0), !r.failed(), "lidc {:?} exit {:?} vs MCP {}", args, code, r.text);
             if !r.failed() {
-                prop_assert_eq!(relative(root, r.json()), cli_v, "lidc {:?}", args);
+                prop_assert_eq!(r.json(), cli_v, "lidc {:?}", args);
             }
         }
     }
@@ -111,7 +86,7 @@ proptest! {
             let r = m.call("lid_next_spec_id", &json!({"project_root": root, "segment_id": seg}));
             prop_assert_eq!(code == Some(0), !r.failed(), "{}: lidc exit {:?}, MCP {}", seg, code, r.text);
             if !r.failed() {
-                prop_assert_eq!(relative(root, r.json()), cli_v, "{}", seg);
+                prop_assert_eq!(r.json(), cli_v, "{}", seg);
             }
         }
     }
@@ -140,7 +115,7 @@ proptest! {
                 .iter()
                 .map(|e| json!({"file": e["file"], "line": e["line"], "kind": e["kind"]}))
                 .collect();
-            prop_assert_eq!(relative(root, r.json()), Value::Array(cli_entries), "{}", id);
+            prop_assert_eq!(r.json(), Value::Array(cli_entries), "{}", id);
         }
     }
 

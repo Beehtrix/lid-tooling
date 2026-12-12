@@ -27,12 +27,7 @@ impl Check for ArrowDocStructureCheck {
         let mut findings = Vec::new();
         for doc in &repo.arrow_docs {
             for section in &doc.unrecognized_reference_sections {
-                let rel = doc
-                    .path
-                    .strip_prefix(&repo.root)
-                    .unwrap_or(&doc.path)
-                    .display()
-                    .to_string();
+                let rel = repo.display_path(&doc.path);
                 findings.push(Finding {
                     related: Vec::new(),
                     check: CheckId::ArrowDocStructure,

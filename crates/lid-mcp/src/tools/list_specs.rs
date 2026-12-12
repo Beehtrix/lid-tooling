@@ -78,7 +78,7 @@ pub async fn lid_list_specs(
             id: h.spec.id.to_string(),
             status: h.spec.status.to_string(),
             text: with_text.then(|| h.spec.text.clone()),
-            file: h.file.path.to_string_lossy().into_owned(),
+            file: repo.display_path(&h.file.path),
             line: h.spec.line,
             prefix: h.file.prefix.clone(),
         })

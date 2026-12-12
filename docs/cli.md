@@ -146,7 +146,7 @@ With the default `--fail-on error`, warnings and infos are reported but the exit
 | `findings[].severity` | `error`, `warning` or `info`. |
 | `findings[].category` | `schema`, `references`, `coverage`, `staleness`, `dag`, `lint` or `orphans`. |
 | `findings[].message` | What is wrong. |
-| `findings[].location` | Optional. `path` is relative to the project root and `/`-separated on every OS (a file outside the root, such as a `--results` file, keeps its own path); `line` is present when the finding has one. `related` paths are the same; paths in `message` lose the root prefix but keep the OS separator. |
+| `findings[].location` | Optional. `path` is relative to the project root and `/`-separated on every OS (a file outside the root, such as a `--results` file, keeps its own path); `line` is present when the finding has one. `related` paths are the same; paths in `message` lose the root prefix and are `/`-separated too. |
 | `findings[].spec` | Optional. The spec ID involved. |
 | `findings[].remediation` | Optional. Suggested fix. |
 | `findings[].related` | Optional. Other locations the finding involves, such as the first definition of a duplicated spec ID, each `{path, line?}`. Left out when empty. |
@@ -293,12 +293,12 @@ auth
 
 Project-level documents come first, then per-node documents grouped by segment. The title is the document's H1.
 
-`lidc decisions --json` prints an array of `{path, scope, title, segment}` objects. `scope` is `project` or `node`; `segment` is present only for node decisions; `path` is absolute.
+`lidc decisions --json` prints an array of `{path, scope, title, segment}` objects. `scope` is `project` or `node`; `segment` is present only for node decisions; `path` is relative to the project root and `/`-separated.
 
 ```json
 [
   {
-    "path": "/home/me/shop/docs/intent/auth/decisions/0001-server-sessions.md",
+    "path": "docs/intent/auth/decisions/0001-server-sessions.md",
     "scope": "node",
     "segment": "auth",
     "title": "Store sessions server-side"

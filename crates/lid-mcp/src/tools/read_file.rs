@@ -58,7 +58,7 @@ pub async fn lid_append_to_design_doc(
 
     // Append to the segment's existing design doc wherever it sits; only when
     // there is none, create it where the scaffold would, under its parent.
-    let (root, design_path): (PathBuf, PathBuf) = {
+    let (root, design_path, shown): (PathBuf, PathBuf, String) = {
         let repo = registry
             .load(&input.project_root)
             .await
@@ -80,7 +80,7 @@ pub async fn lid_append_to_design_doc(
             }
             docs => {
                 let mut paths: Vec<String> =
-                    docs.iter().map(|d| d.path.display().to_string()).collect();
+                    docs.iter().map(|d| repo.display_path(&d.path)).collect();
                 paths.sort();
                 return Err(ErrorData::from(McpToolError::InvalidInput(format!(
                     "segment '{seg}' has more than one design doc: {}",
@@ -88,7 +88,8 @@ pub async fn lid_append_to_design_doc(
                 ))));
             }
         };
-        (repo.root.clone(), path)
+        let shown = repo.display_path(&path);
+        (repo.root.clone(), path, shown)
     };
 
     lid_core::edit::ensure_within(&root, &design_path)
@@ -134,7 +135,7 @@ pub async fn lid_append_to_design_doc(
     let rediscover_error = registry.reload_error(Path::new(&input.project_root)).await;
 
     let out = WriteResult {
-        action: format!("appended to {}", design_path.display()),
+        action: format!("appended to {shown}"),
         warning: None,
         rediscover_error,
     };

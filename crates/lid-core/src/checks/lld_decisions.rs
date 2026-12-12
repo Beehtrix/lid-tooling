@@ -123,10 +123,7 @@ impl Check for LldDecisionsCheck {
 }
 
 fn display_relative(repo: &LidRepo, path: &std::path::Path) -> String {
-    path.strip_prefix(&repo.root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    repo.display_path(path)
 }
 
 #[cfg(test)]

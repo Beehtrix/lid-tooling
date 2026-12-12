@@ -36,7 +36,7 @@ pub async fn lid_find_spec_references(
         .references(std::slice::from_ref(&id))
         .into_iter()
         .map(|c| CitationEntry {
-            file: c.file.to_string_lossy().into_owned(),
+            file: repo.display_path(&c.file),
             line: c.line,
             kind: c.kind.to_string(),
         })

@@ -51,7 +51,7 @@ pub async fn lid_search(registry: &RepoRegistry, input: SearchInput) -> Result<S
                     id: sl.id.to_string(),
                     status: sl.status.to_string(),
                     text: sl.text.clone(),
-                    file: sf.path.to_string_lossy().into_owned(),
+                    file: repo.display_path(&sf.path),
                 });
             }
         }

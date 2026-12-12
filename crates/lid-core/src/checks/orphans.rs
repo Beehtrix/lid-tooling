@@ -124,11 +124,7 @@ fn normalize_path(p: &Path) -> PathBuf {
 }
 
 fn orphan_finding(repo: &LidRepo, path: &Path, kind: &str) -> Finding {
-    let rel = path
-        .strip_prefix(&repo.root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
+    let rel = repo.display_path(path);
     Finding {
         related: Vec::new(),
         check: CheckId::Orphan,

@@ -48,7 +48,7 @@ pub async fn lid_list_decisions(
             _ => true,
         })
         .map(|d| DecisionEntry {
-            path: d.path.to_string_lossy().into_owned(),
+            path: repo.display_path(&d.path),
             scope: match &d.scope {
                 DecisionScope::Project => DecisionScopeOutput::Project,
                 DecisionScope::Node { segment } => DecisionScopeOutput::Node {

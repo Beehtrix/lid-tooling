@@ -39,7 +39,7 @@ impl Check for DecisionsStructureCheck {
             .collect();
 
         for doc in &repo.decision_docs {
-            let rel = doc.path.strip_prefix(&repo.root).unwrap_or(&doc.path);
+            let rel = repo.display_path(&doc.path);
             let location = Some(Location {
                 path: doc.path.clone(),
                 line: None,
@@ -52,10 +52,7 @@ impl Check for DecisionsStructureCheck {
                     check: CheckId::DecisionsStructure,
                     severity: Severity::Warning,
                     category: Category::Lint,
-                    message: format!(
-                        "decision doc `{}` has no H1 title (`# Title`)",
-                        rel.display()
-                    ),
+                    message: format!("decision doc `{rel}` has no H1 title (`# Title`)"),
                     location: location.clone(),
                     spec: None,
                     remediation: Some(
@@ -74,8 +71,7 @@ impl Check for DecisionsStructureCheck {
                         severity: Severity::Warning,
                         category: Category::Orphans,
                         message: format!(
-                            "decision doc `{}` is scoped to node `{segment}` which is not registered in docs/arrows/index.yaml",
-                            rel.display()
+                            "decision doc `{rel}` is scoped to node `{segment}` which is not registered in docs/arrows/index.yaml"
                         ),
                         location: location.clone(),
                         spec: None,
@@ -89,10 +85,7 @@ impl Check for DecisionsStructureCheck {
         // Rule 3 — no @spec citations in decision docs.
         for citation in &repo.citations {
             if decision_paths.contains(citation.file.as_path()) {
-                let rel_cite = citation
-                    .file
-                    .strip_prefix(&repo.root)
-                    .unwrap_or(&citation.file);
+                let rel_cite = repo.display_path(&citation.file);
                 findings.push(Finding {
                     related: Vec::new(),
                     check: CheckId::DecisionsStructure,
@@ -100,7 +93,7 @@ impl Check for DecisionsStructureCheck {
                     category: Category::Lint,
                     message: format!(
                         "decision doc `{}` contains `@spec {}` — decision docs carry no EARS specs",
-                        rel_cite.display(),
+                        rel_cite,
                         citation.id
                     ),
                     location: Some(Location {

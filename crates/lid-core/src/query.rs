@@ -113,6 +113,14 @@ impl LidRepo {
         out
     }
 
+    /// `path` as every lidc and lid-mcp output gives it: relative to the
+    /// root and `/`-separated on every OS. An absolute path outside the
+    /// root keeps its own form, with `/` separators.
+    #[must_use]
+    pub fn display_path(&self, path: &Path) -> String {
+        self.relative(path).to_string_lossy().replace('\\', "/")
+    }
+
     /// Whether `segment` is registered in `index.yaml`.
     #[must_use]
     pub fn has_segment(&self, segment: &str) -> bool {

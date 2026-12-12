@@ -825,7 +825,7 @@ fn cmd_decisions(root: Option<&Path>, as_json: bool, args: &DecisionsArgs) -> Re
                         DecisionScope::Node { segment } => ("node", Some(segment.as_str())),
                     };
                     let mut obj = serde_json::json!({
-                        "path": d.path,
+                        "path": repo.display_path(&d.path),
                         "scope": scope,
                         "title": d.title,
                     });
