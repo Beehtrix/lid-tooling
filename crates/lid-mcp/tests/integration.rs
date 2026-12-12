@@ -1299,3 +1299,75 @@ async fn file_tools_refuse_a_directory_symlink_into_dot_git() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn append_through_a_design_doc_link_to_a_hidden_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    std::fs::write(dir.path().join(".env"), "API_KEY=TOP-SECRET\n").unwrap();
+    std::os::unix::fs::symlink(
+        "../../../.env",
+        dir.path().join("docs/intent/auth/auth-design.md"),
+    )
+    .unwrap();
+    let registry = RepoRegistry::new();
+    let append = tools::read_file::lid_append_to_design_doc(
+        &registry,
+        tools::read_file::AppendToDesignDocInput {
+            project_root: root.clone(),
+            segment_id: "auth".to_owned(),
+            content: "x".to_owned(),
+        },
+    )
+    .await;
+    assert!(append.is_err(), "append through a link to .env: {append:?}");
+    for r in read_with_both_tools(&root, "docs/intent/auth/auth-design.md").await {
+        assert!(
+            !r.as_ref().is_ok_and(|s| s.contains("TOP-SECRET")),
+            "read after append: {r:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn spec_edits_through_a_link_to_a_hidden_file_reveal_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    std::fs::write(
+        dir.path().join(".secret"),
+        "- [ ] **AUTH-009**: placeholder.\nAPI_KEY=TOP-SECRET\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        "../../../.secret",
+        dir.path().join("docs/intent/auth/more-specs.md"),
+    )
+    .unwrap();
+    let registry = RepoRegistry::new();
+    let _ = tools::write_spec::lid_update_spec_text(
+        &registry,
+        tools::write_spec::UpdateSpecTextInput {
+            project_root: root.clone(),
+            spec_id: "AUTH-009".to_owned(),
+            new_text: "changed".to_owned(),
+        },
+    )
+    .await;
+    assert!(
+        std::fs::symlink_metadata(dir.path().join("docs/intent/auth/more-specs.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link was replaced by a copy of .secret"
+    );
+    for r in read_with_both_tools(&root, "docs/intent/auth/more-specs.md").await {
+        assert!(
+            !r.as_ref().is_ok_and(|s| s.contains("TOP-SECRET")),
+            "read after update: {r:?}"
+        );
+    }
+}

@@ -447,14 +447,23 @@ pub fn ensure_within(root: &Path, target: &Path) -> Result<(), std::io::Error> {
         }
         Err(e) => return Err(e),
     };
-    if resolved.starts_with(&root) {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
+    let Ok(inside) = resolved.strip_prefix(&root) else {
+        return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             format!("{} resolves outside the project", target.display()),
-        ))
+        ));
+    };
+    // A rename onto a link to `.env` would leave a visible copy of it behind.
+    if inside
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{} resolves to a hidden file", target.display()),
+        ));
     }
+    Ok(())
 }
 
 /// Write `content` to `path` via a unique sibling temp file and a rename, so a
@@ -1200,6 +1209,17 @@ mod tests {
         let err = ensure_within(root.path(), &link).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(ensure_within(root.path(), &root.path().join("new/file.md")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_within_refuses_a_link_to_a_hidden_file() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".env"), "x").unwrap();
+        let link = root.path().join("design.md");
+        std::os::unix::fs::symlink(".env", &link).unwrap();
+        let err = ensure_within(root.path(), &link).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 
     fn update(id: &str) -> UpdateSegment {
