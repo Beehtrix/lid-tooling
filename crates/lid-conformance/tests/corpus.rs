@@ -6,8 +6,10 @@
 //! surfaces that disagree, or query commands that disagree with their MCP
 //! twins. A project lidc refuses for its `schema_version` is skipped, as is
 //! one named in `LID_CORPUS/.lid-corpus-skip` (one `name  reason` per line,
-//! `#` comments): a known-malformed index. Any other load error is a
-//! regression. Differences between the reference model and lid-core are listed for
+//! `#` comments): a known-malformed index. A `` `code span` `` in the reason
+//! pins the error the entry is for; a listed project refused for anything
+//! else fails, and so does an entry no refused project used. Any other load
+//! error is a regression. Differences between the reference model and lid-core are listed for
 //! triage, since real projects use inputs the model does not cover
 //! (`.gitignore`, arrow-doc `### Tests` / `### Code` declarations).
 //! The report goes to `target/corpus-report.md`.
@@ -21,6 +23,7 @@
     clippy::many_single_char_names
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -53,6 +56,77 @@ fn projects(dir: &Path) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// One `.lid-corpus-skip` entry: why the project is listed, and the text
+/// its load error must contain (the reason's first `` `code span` ``), if
+/// the entry pins one.
+#[derive(Debug, PartialEq, Eq)]
+struct Skip {
+    reason: String,
+    expect: Option<String>,
+}
+
+/// A project name as the skip file and the report spell it: `/`-separated,
+/// with no trailing `/`.
+fn skip_key(name: &str) -> String {
+    name.replace('\\', "/").trim_end_matches('/').to_owned()
+}
+
+/// The entries of a `.lid-corpus-skip` file: `name  reason` per line, `#`
+/// comments and blank lines ignored.
+fn parse_skips(text: &str) -> BTreeMap<String, Skip> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (n, r) = l.split_once(char::is_whitespace).unwrap_or((l, "listed"));
+            let reason = r.trim().to_owned();
+            let expect = reason
+                .split('`')
+                .nth(1)
+                .filter(|s| !s.is_empty() && reason.matches('`').count() >= 2)
+                .map(str::to_owned);
+            (skip_key(n), Skip { reason, expect })
+        })
+        .collect()
+}
+
+/// What to do with a project lidc refused with `msg`.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// Skip it, for this reason.
+    Skip(String),
+    /// Listed, but refused for something other than what the entry pins:
+    /// a new load error, which the entry must not hide.
+    Mismatch { expected: String },
+    /// Not listed and not an older schema: a regression.
+    Fail,
+}
+
+fn classify_refusal(name: &str, msg: &str, skips: &BTreeMap<String, Skip>) -> Refusal {
+    if let Some(skip) = skips.get(&skip_key(name)) {
+        return match &skip.expect {
+            Some(expected) if !msg.contains(expected.as_str()) => Refusal::Mismatch {
+                expected: expected.clone(),
+            },
+            _ => Refusal::Skip(skip.reason.clone()),
+        };
+    }
+    if msg.contains("schema_version") && msg.contains("is not supported") {
+        return Refusal::Skip("unsupported schema_version".to_owned());
+    }
+    Refusal::Fail
+}
+
+/// The skip entries no refused project used: a typo, or a project that
+/// loads now and should come off the list.
+fn stale_skips<'a>(skips: &'a BTreeMap<String, Skip>, used: &BTreeSet<String>) -> Vec<&'a str> {
+    skips
+        .keys()
+        .filter(|k| !used.contains(*k))
+        .map(String::as_str)
+        .collect()
 }
 
 fn lidc_json(root: &Path, args: &[&str]) -> (Option<i32>, Value) {
@@ -93,25 +167,20 @@ fn real_projects_load_and_every_surface_agrees() {
     );
     let mut hard = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
-    let known_skips: std::collections::BTreeMap<String, String> =
-        std::fs::read_to_string(Path::new(&dir).join(".lid-corpus-skip"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(|l| {
-                let (n, r) = l.split_once(char::is_whitespace).unwrap_or((l, "listed"));
-                (n.to_owned(), r.trim().to_owned())
-            })
-            .collect();
+    let known_skips = parse_skips(
+        &std::fs::read_to_string(Path::new(&dir).join(".lid-corpus-skip")).unwrap_or_default(),
+    );
+    let mut used_skips = BTreeSet::new();
     let mut model_notes = String::new();
 
     for root in &roots {
-        let name = root
-            .strip_prefix(&dir)
-            .unwrap_or(root)
-            .display()
-            .to_string();
+        let name = skip_key(
+            &root
+                .strip_prefix(&dir)
+                .unwrap_or(root)
+                .display()
+                .to_string(),
+        );
         let t = Instant::now();
         let fail = |what: String, hard: &mut Vec<String>| hard.push(format!("{name}: {what}"));
 
@@ -120,15 +189,26 @@ fn real_projects_load_and_every_surface_agrees() {
             .as_str()
             .filter(|_| code == Some(2));
         if let Some(msg) = refusal {
-            let unsupported = msg.contains("schema_version") && msg.contains("is not supported");
-            if let Some(reason) = known_skips
-                .get(&name)
-                .cloned()
-                .or_else(|| unsupported.then(|| "unsupported schema_version".to_owned()))
-            {
-                skipped.push(format!("{name}: {reason}: {msg}"));
-                writeln!(report, "| {name} | skipped | | | | | | | | |").unwrap();
-                continue;
+            if known_skips.contains_key(&name) {
+                used_skips.insert(name.clone());
+            }
+            match classify_refusal(&name, msg, &known_skips) {
+                Refusal::Skip(reason) => {
+                    skipped.push(format!("{name}: {reason}: {msg}"));
+                    writeln!(report, "| {name} | skipped | | | | | | | | |").unwrap();
+                    continue;
+                }
+                Refusal::Mismatch { expected } => {
+                    fail(
+                        format!(
+                            "listed in .lid-corpus-skip for `{expected}`, but refused with: {msg}"
+                        ),
+                        &mut hard,
+                    );
+                    writeln!(report, "| {name} | **FAILED** | | | | | | | | |").unwrap();
+                    continue;
+                }
+                Refusal::Fail => {}
             }
         }
         if code == Some(2) || check.is_null() {
@@ -283,6 +363,11 @@ fn real_projects_load_and_every_surface_agrees() {
         )
         .unwrap();
     }
+    for stale in stale_skips(&known_skips, &used_skips) {
+        hard.push(format!(
+            "{stale}: stale .lid-corpus-skip entry: no project by that name was refused"
+        ));
+    }
     report.push_str("\n## Skipped\n\n");
     if skipped.is_empty() {
         report.push_str("None.\n");
@@ -312,4 +397,50 @@ fn real_projects_load_and_every_surface_agrees() {
         hard.len(),
         out.display()
     );
+}
+
+const SKIP_FILE: &str = "# known-malformed indexes\n\
+    team/a/   segments are a list (`arrows` as a map)\n\
+    b  hand-edited, no detail\n\
+    \n";
+
+#[test]
+fn skip_entries_are_keyed_by_slash_path_and_may_pin_the_error() {
+    let skips = parse_skips(SKIP_FILE);
+    assert_eq!(skips.keys().collect::<Vec<_>>(), ["b", "team/a"]);
+    assert_eq!(skips["team/a"].expect.as_deref(), Some("arrows"));
+    assert_eq!(skips["b"].expect, None);
+    assert_eq!(skip_key(r"team\a"), "team/a");
+}
+
+#[test]
+fn a_listed_refusal_is_skipped_only_for_the_error_it_pins() {
+    let skips = parse_skips(SKIP_FILE);
+    assert_eq!(
+        classify_refusal("team/a", "index.yaml: `arrows` must be a map", &skips),
+        Refusal::Skip("segments are a list (`arrows` as a map)".to_owned())
+    );
+    assert_eq!(
+        classify_refusal("team/a", "index.yaml: unknown field `parent`", &skips),
+        Refusal::Mismatch {
+            expected: "arrows".to_owned()
+        }
+    );
+    // An entry without a pin skips any refusal.
+    assert!(matches!(
+        classify_refusal("b", "anything", &skips),
+        Refusal::Skip(_)
+    ));
+    assert!(matches!(
+        classify_refusal("c", "schema_version 9 is not supported", &skips),
+        Refusal::Skip(_)
+    ));
+    assert_eq!(classify_refusal("c", "bad yaml", &skips), Refusal::Fail);
+}
+
+#[test]
+fn skip_entries_no_refused_project_used_are_stale() {
+    let skips = parse_skips(SKIP_FILE);
+    let used = BTreeSet::from(["team/a".to_owned()]);
+    assert_eq!(stale_skips(&skips, &used), ["b"]);
 }
