@@ -294,8 +294,20 @@ pub fn remove_connection(
     Ok(format!("removed connection {s} -> {t}"))
 }
 
+/// What [`add_spec_in`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedSpec {
+    /// The banner text: which spec was added to which file.
+    pub action: String,
+    /// Set when the ID is below the file's `next:` high-water mark. `next:`
+    /// is advisory, so filling a gap is allowed, but a number below it may
+    /// have been issued before and deleted.
+    pub warning: Option<String>,
+}
+
 /// Append a spec line (status open) to the segment's spec file, creating the
-/// file with `prefix:` frontmatter when it does not exist.
+/// file with `prefix:` frontmatter when it does not exist. The message ends
+/// with the warning of [`AddedSpec::warning`] when there is one.
 ///
 /// # Errors
 /// [`EditError::DuplicateSpec`], [`EditError::InvalidSpecText`] for empty or
@@ -308,7 +320,11 @@ pub fn add_spec(
     spec_id: &SpecId,
     text: &str,
 ) -> Result<String, EditError> {
-    add_spec_in(repo, segment, spec_id, text, None)
+    let added = add_spec_in(repo, segment, spec_id, text, None)?;
+    Ok(match added.warning {
+        Some(w) => format!("{} (warning: {w})", added.action),
+        None => added.action,
+    })
 }
 
 /// [`add_spec`], placing the line at the end of the `section` heading's specs
@@ -317,7 +333,8 @@ pub fn add_spec(
 /// The segment must be registered in `index.yaml`, and the ID must start with
 /// the specs file's prefix: its declared `prefix:`, else its design doc's,
 /// else the prefix its existing specs use; a file with neither a declared
-/// prefix nor specs (or a new file) accepts the ID's own prefix.
+/// prefix nor specs (or a new file) accepts the ID's own prefix. An ID below the file's
+/// `next:` is added with a warning in the result.
 ///
 /// # Errors
 /// As [`add_spec`], plus [`EditError::SegmentNotFound`] for a segment not in
@@ -331,7 +348,7 @@ pub fn add_spec_in(
     spec_id: &SpecId,
     text: &str,
     section: Option<&str>,
-) -> Result<String, EditError> {
+) -> Result<AddedSpec, EditError> {
     if text.trim().is_empty() {
         return Err(EditError::InvalidSpecText("text is empty".to_owned()));
     }
@@ -403,14 +420,34 @@ pub fn add_spec_in(
         });
     }
 
+    // `next:` is advisory: an ID below it is added, with a warning. A mark
+    // that is not a whole number is refused when the line is written.
+    let floor = if path.exists() {
+        crate::spec_ids::recorded_next(&std::fs::read_to_string(&path)?)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let number = spec_id
+        .as_str()
+        .rsplit_once('-')
+        .and_then(|(_, n)| n.parse::<u64>().ok());
+    let warning = match (floor, number) {
+        (Some(floor), Some(n)) if n < floor => Some(format!(
+            "{} is below the file's `next: {floor}`; numbers below it were issued before, so this one may be a deleted spec's ID",
+            spec_id.as_str()
+        )),
+        _ => None,
+    };
+
     let prefix = derive_prefix_from_id(spec_id.as_str());
     ensure_within(&repo.root, &path)?;
     append_spec_line(&path, spec_id, text, prefix.as_deref(), section)?;
-    Ok(format!(
-        "added spec {} to {}",
-        spec_id.as_str(),
-        path.display()
-    ))
+    Ok(AddedSpec {
+        action: format!("added spec {} to {}", spec_id.as_str(), path.display()),
+        warning,
+    })
 }
 
 /// Set a spec's status marker, locating the spec by ID in whichever file
@@ -1671,6 +1708,35 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    // @spec CORE-037
+    #[test]
+    fn add_spec_below_next_is_added_with_a_warning() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = match text.strip_prefix("---\n") {
+            Some(rest) => format!("---\nnext: 40\n{rest}"),
+            None => format!("---\nnext: 40\n---\n{text}"),
+        };
+        std::fs::write(&path, &text).unwrap();
+        let repo = reload(&repo);
+
+        let added = add_spec_in(&repo, &seg("auth"), &spec("AUTH-010"), "Gap.", None).unwrap();
+        let warning = added.warning.unwrap();
+        assert!(
+            warning.contains("AUTH-010 is below the file's `next: 40`"),
+            "{warning}"
+        );
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("- [ ] **AUTH-010**: Gap."));
+        assert!(after.contains("next: 40\n"), "the mark stays: {after}");
+        let msg = add_spec(&repo, &seg("auth"), &spec("AUTH-011"), "Gap.").unwrap();
+        assert!(msg.contains("(warning: AUTH-011 is below"), "{msg}");
+
+        let at = add_spec_in(&repo, &seg("auth"), &spec("AUTH-040"), "Next.", None).unwrap();
+        assert_eq!(at.warning, None);
     }
 
     #[test]

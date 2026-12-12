@@ -25,6 +25,10 @@ pub struct UpdateSpecStatusInput {
 #[derive(Debug, Serialize)]
 pub struct WriteResult {
     pub action: String,
+    /// Something the edit did that the caller should know about, such as
+    /// adding a spec ID below the file's `next:`. Absent when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     pub rediscover_error: Option<String>,
 }
 
@@ -94,6 +98,7 @@ pub async fn lid_update_spec_text(
 
     let out = WriteResult {
         action: format!("updated text of {}", input.spec_id),
+        warning: None,
         rediscover_error,
     };
     serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
@@ -129,11 +134,24 @@ pub async fn lid_add_spec(
     let text = input.text.clone();
     let section = input.section.clone();
 
-    let action = run_edit(registry, &input.project_root, move |repo| {
-        edit::add_spec_in(repo, &segment, &spec_id, &text, section.as_deref())
+    let repo = registry
+        .load(&input.project_root)
+        .await
+        .map_err(ErrorData::from)?;
+    let added = tokio::task::spawn_blocking(move || {
+        edit::add_spec_in(&repo, &segment, &spec_id, &text, section.as_deref())
     })
-    .await?;
-    write_result(action, registry, &input.project_root).await
+    .await
+    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+    .map_err(McpToolError::from)
+    .map_err(ErrorData::from)?;
+    let rediscover_error = registry.reload_error(Path::new(&input.project_root)).await;
+    let out = WriteResult {
+        action: added.action,
+        warning: added.warning,
+        rediscover_error,
+    };
+    serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -173,6 +191,7 @@ pub(crate) async fn write_result(
     let rediscover_error = registry.reload_error(Path::new(project_root)).await;
     let out = WriteResult {
         action,
+        warning: None,
         rediscover_error,
     };
     serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))

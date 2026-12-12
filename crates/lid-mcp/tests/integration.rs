@@ -1290,6 +1290,7 @@ async fn next_auth_id(registry: &RepoRegistry, root: &str) -> String {
         .to_owned()
 }
 
+// @spec CORE-037
 #[tokio::test]
 async fn next_spec_id_respects_and_bumps_the_recorded_high_water_mark() {
     let dir = tempfile::tempdir().unwrap();
@@ -1323,6 +1324,28 @@ async fn next_spec_id_respects_and_bumps_the_recorded_high_water_mark() {
             .contains("next: 41\n")
     );
     assert_eq!(next_auth_id(&registry, &root).await, "AUTH-041");
+    let out: serde_json::Value = serde_json::from_str(
+        &tools::write_spec::lid_add_spec(
+            &registry,
+            tools::write_spec::AddSpecInput {
+                project_root: root.clone(),
+                segment_id: "auth".to_owned(),
+                spec_id: "AUTH-020".to_owned(),
+                text: "The system shall fill a gap.".to_owned(),
+                section: None,
+            },
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let warning = out["warning"].as_str().unwrap();
+    assert!(warning.contains("below the file's `next: 41`"), "{out}");
+    assert!(
+        std::fs::read_to_string(&specs)
+            .unwrap()
+            .contains("- [ ] **AUTH-020**: The system shall fill a gap.")
+    );
 }
 
 #[cfg(unix)]

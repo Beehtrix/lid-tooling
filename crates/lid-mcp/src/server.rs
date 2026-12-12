@@ -239,7 +239,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "Append a new open spec line to a segment's spec file. Creates the file (with a header) if it does not exist. Fails if the spec ID already exists."
+        description = "Append a new open spec line to a segment's spec file. Creates the file (with a header) if it does not exist. Fails if the spec ID already exists. An ID below the file's `next:` high-water mark is added with a `warning` in the result, since it may be a deleted spec's ID."
     )]
     async fn lid_add_spec(
         &self,

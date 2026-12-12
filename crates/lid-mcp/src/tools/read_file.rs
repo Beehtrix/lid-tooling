@@ -135,6 +135,7 @@ pub async fn lid_append_to_design_doc(
 
     let out = WriteResult {
         action: format!("appended to {}", design_path.display()),
+        warning: None,
         rediscover_error,
     };
     serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
