@@ -12,6 +12,11 @@ strict: true
 exclude_docs: |
   intent/
   arrows/
+  hooks/
+
+# Writes <page>.html redirects so the old Jekyll site's URLs keep working.
+hooks:
+  - docs/hooks/old_urls.py
 
 # Under strict, these fail the build: a broken link or anchor is a bug in the docs.
 validation:

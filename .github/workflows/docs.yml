@@ -33,6 +33,13 @@ jobs:
       - run: pip install -r requirements-docs.txt
       # strict: a broken link or a page missing from the nav fails the build
       - run: mkdocs build --strict
+      # The old Jekyll site's <page>.html URLs redirect to <page>/ (docs/hooks/old_urls.py).
+      - name: Old page URLs redirect
+        run: |
+          for page in cli contributing installation intellij mcp orca project-layout vscode; do
+            test -f "site/${page}/index.html"
+            grep -q "url=${page}/\"" "site/${page}.html" || { echo "::error::${page}.html does not redirect to ${page}/"; exit 1; }
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
