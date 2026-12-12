@@ -97,6 +97,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   pages again, keeping the `#anchor`, instead of answering 404.
 - The Orca status item no longer shows the previous workspace's check result after switching to another LID
   workspace: it is hidden until the new workspace's `lid-lsp` reports.
+- With `settings.results` or `settings.base`, `lid-lsp` refreshes `proven-coverage` and `lost-links` when the tests are
+  re-run or the base branch moves: it watches the JUnit files `settings.results` names and the git refs, and extracts
+  the base revision with `git archive` only when the commit it names has moved, not on every reload.
 - `lid-lsp` reloads when any file a finding can come from changes on disk: YAML eval cases under an `evals`
   directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
   not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown

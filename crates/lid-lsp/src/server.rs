@@ -42,11 +42,12 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use lid_core::checks::{CheckId, Finding};
+use lid_core::lost_links::BaseCache;
 use lid_core::{DocStore, LidError, LidRepo};
 use tokio::sync::{Mutex, OnceCell, RwLock};
 use tower_lsp::jsonrpc::{Error, Result};
@@ -64,8 +65,8 @@ use tower_lsp::lsp_types::{
     SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
     SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
     ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Url, WorkDoneProgressOptions, WorkspaceEdit,
-    WorkspaceSymbolParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, Unregistration, Url, WorkDoneProgressOptions,
+    WorkspaceEdit, WorkspaceSymbolParams,
 };
 use tower_lsp::{Client, LanguageServer};
 
@@ -105,18 +106,22 @@ enum Load {
 
 /// Discover the repo above `start` and run its checks: the project's
 /// `settings.checks` (or all), with what `settings.base` and
-/// `settings.results` add, less what `settings.baseline` records.
-/// Blocking: call it from `spawn_blocking`.
-fn load(start: &Path) -> Load {
+/// `settings.results` add, less what `settings.baseline` records. The base
+/// project is taken from `base_cache` while `settings.base` names the same
+/// commit. Blocking: call it from `spawn_blocking`.
+fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
     match LidRepo::discover(start) {
         Ok(repo) => {
             let mut findings: Vec<Finding> = lid_core::settings::run_checks(&repo, None);
+            let base = {
+                // A load that panicked with the lock held left a whole
+                // cache entry or none: still usable.
+                let mut cache = base_cache.lock().unwrap_or_else(PoisonError::into_inner);
+                lid_core::settings::base_findings_cached(&repo, &mut cache)
+            };
             // Results or a revision that cannot be read add nothing; the
             // other findings are still shown.
-            for extra in [
-                lid_core::settings::base_findings(&repo),
-                lid_core::settings::results_findings(&repo),
-            ] {
+            for extra in [base, lid_core::settings::results_findings(&repo)] {
                 match extra {
                     Ok(more) => findings.extend(more),
                     Err(e) => tracing::warn!(error = %e, "setting not applied"),
@@ -270,6 +275,36 @@ fn watcher_globs() -> Vec<String> {
     .collect()
 }
 
+/// The registration ID of [`evidence_globs`]' watchers.
+const EVIDENCE_WATCHER: &str = "lid-evidence-watcher";
+
+/// What the project's settings read besides its files, as watcher globs:
+/// the JUnit files `settings.results` names, and with `settings.base` the
+/// git refs that can move it. A change there reloads the project, so
+/// re-running the tests or moving the base refreshes `proven-coverage` and
+/// `lost-links`.
+fn evidence_globs(repo: &LidRepo) -> Vec<String> {
+    let settings = repo.settings();
+    let mut globs: Vec<String> = settings
+        .results
+        .iter()
+        .map(|p| {
+            let p = p.trim_start_matches("./");
+            // Relative to the project root, which may sit anywhere in the
+            // workspace.
+            if Path::new(p).is_absolute() {
+                p.to_owned()
+            } else {
+                format!("**/{p}")
+            }
+        })
+        .collect();
+    if settings.base.is_some() {
+        globs.extend(["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"].map(str::to_owned));
+    }
+    globs
+}
+
 /// The language server: a handle on [`State`], which a spawned reload can
 /// share without holding up tower-lsp's dispatch loop.
 #[derive(Debug)]
@@ -332,6 +367,12 @@ pub struct State {
     /// the client spells it, so files are published under the client's
     /// spelling (`/var/...`, not `/private/var/...`).
     client_root: OnceCell<(PathBuf, PathBuf)>,
+    /// The `settings.base` project of the last load, by the commit it
+    /// named: a reload that has not moved it skips `git archive`.
+    base_cache: Arc<StdMutex<BaseCache>>,
+    /// The [`evidence_globs`] registered with the client, so they are
+    /// registered again only when the settings change.
+    evidence_watchers: Arc<Mutex<Vec<String>>>,
 }
 
 impl LidServer {
@@ -371,7 +412,66 @@ impl State {
             last_load_error: Mutex::new(None),
             workspace_root: OnceCell::new(),
             client_root: OnceCell::new(),
+            base_cache: Arc::new(StdMutex::new(BaseCache::default())),
+            evidence_watchers: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Load the repo above `start` on a blocking thread.
+    async fn load_blocking(
+        &self,
+        start: PathBuf,
+    ) -> std::result::Result<Load, tokio::task::JoinError> {
+        let cache = Arc::clone(&self.base_cache);
+        tokio::task::spawn_blocking(move || load(&start, &cache)).await
+    }
+
+    /// Watch what `repo`'s settings read besides its files
+    /// ([`evidence_globs`]), replacing the watchers registered for the
+    /// previous settings. Spawned, like the other client requests: awaiting
+    /// one in a handler blocks the dispatch loop that delivers its answer.
+    fn watch_evidence(&self, repo: &LidRepo) {
+        let globs = evidence_globs(repo);
+        let client = self.client.clone();
+        let registered = Arc::clone(&self.evidence_watchers);
+        tokio::spawn(async move {
+            let mut registered = registered.lock().await;
+            if *registered == globs {
+                return;
+            }
+            if !registered.is_empty() {
+                let gone = Unregistration {
+                    id: EVIDENCE_WATCHER.to_owned(),
+                    method: "workspace/didChangeWatchedFiles".to_owned(),
+                };
+                if let Err(e) = client.unregister_capability(vec![gone]).await {
+                    tracing::warn!(error = %e, "could not unregister the evidence watchers");
+                }
+            }
+            registered.clear();
+            if globs.is_empty() {
+                return;
+            }
+            let watchers = globs
+                .iter()
+                .map(|glob| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String(glob.clone()),
+                    kind: None,
+                })
+                .collect();
+            let opts = DidChangeWatchedFilesRegistrationOptions { watchers };
+            let reg = Registration {
+                id: EVIDENCE_WATCHER.to_owned(),
+                method: "workspace/didChangeWatchedFiles".to_owned(),
+                register_options: serde_json::to_value(opts).ok(),
+            };
+            // A client that cannot register watchers is not asked again
+            // until the settings change.
+            if let Err(e) = client.register_capability(vec![reg]).await {
+                tracing::warn!(error = %e, "could not register the evidence watchers");
+            }
+            *registered = globs;
+        });
     }
 
     // ── Repo access ────────────────────────────────────────────────────────────
@@ -402,7 +502,7 @@ impl State {
     /// `None` is returned unless a repo loaded.
     async fn discover_and_store(&self, hint: PathBuf) -> Option<Arc<LidRepo>> {
         let generation = self.reload_gen.load(Ordering::SeqCst);
-        let loaded = tokio::task::spawn_blocking(move || load(&hint)).await;
+        let loaded = self.load_blocking(hint).await;
         // A reload requested meanwhile, or another discovery that already
         // stored a repo, has newer state: keep it. Checked under
         // publish_lock and held through the store and publish, as in
@@ -416,6 +516,7 @@ impl State {
             Ok(Load::Loaded(repo, map)) => {
                 tracing::info!(root = ?repo.root, "LID repo discovered");
                 *self.last_load_error.lock().await = None;
+                self.watch_evidence(&repo);
                 let arc = self.store_repo(repo).await;
                 // A second first-discovery (two requests racing) finds the
                 // same findings: publish only what changed.
@@ -482,7 +583,7 @@ impl State {
             tracing::debug!("reload skipped: repo root not yet known");
             return Reload::Skipped;
         };
-        let loaded = match tokio::task::spawn_blocking(move || load(&root)).await {
+        let loaded = match self.load_blocking(root).await {
             Ok(loaded) => loaded,
             Err(e) => {
                 tracing::warn!(error = %e, "repo reload task panicked — keeping previous snapshot");
@@ -501,6 +602,7 @@ impl State {
             Load::Loaded(repo, map) => {
                 tracing::info!(root = ?repo.root, "LID repo reloaded");
                 *self.last_load_error.lock().await = None;
+                self.watch_evidence(&repo);
                 self.store_repo(repo).await;
                 let summary = self.summarize(&map);
                 self.publish_workspace_locked(map, false, summary).await;
@@ -1367,6 +1469,38 @@ mod tests {
         ] {
             assert!(globs.iter().any(|g| g == glob), "{glob} not watched");
         }
+    }
+
+    fn repo_with_settings(settings: &str) -> (tempfile::TempDir, LidRepo) {
+        let dir = tempfile::tempdir().unwrap();
+        let arrows = dir.path().join("docs/arrows");
+        std::fs::create_dir_all(&arrows).unwrap();
+        std::fs::write(
+            arrows.join("index.yaml"),
+            format!("schema_version: 2\narrows: {{}}\n{settings}"),
+        )
+        .unwrap();
+        let repo = LidRepo::discover(dir.path()).unwrap();
+        (dir, repo)
+    }
+
+    #[test]
+    fn the_settings_results_and_base_are_watched() {
+        let (_dir, repo) = repo_with_settings(
+            "settings:\n  results: [reports/*.xml, ./build/test-results/**/*.xml]\n  base: main\n",
+        );
+        assert_eq!(
+            evidence_globs(&repo),
+            [
+                "**/reports/*.xml",
+                "**/build/test-results/**/*.xml",
+                "**/.git/HEAD",
+                "**/.git/refs/**",
+                "**/.git/packed-refs"
+            ]
+        );
+        let (_dir, repo) = repo_with_settings("");
+        assert_eq!(evidence_globs(&repo), Vec::<String>::new());
     }
 
     #[test]

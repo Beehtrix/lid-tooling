@@ -6,7 +6,7 @@
 //! specs that are no longer wanted, so the findings are warnings.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::LidRepo;
 use crate::checks::{Category, CheckId, Finding, Location, Severity};
@@ -105,6 +105,60 @@ pub fn lost_links_since(head: &LidRepo, rev: &str) -> Result<Vec<Finding>, LostL
     let (_dir, root) = crate::git::project_at(&head.root, rev)?;
     let base = load_base(&root, rev)?;
     Ok(lost_links(&base, head, rev))
+}
+
+/// The base project of the last [`lost_links_since_cached`], kept by the
+/// project it was compared with and the commit its revision named, so a
+/// comparison against a revision that has not moved is not extracted again.
+#[derive(Debug, Default)]
+pub struct BaseCache {
+    entry: Option<CachedBase>,
+    extractions: usize,
+}
+
+#[derive(Debug)]
+struct CachedBase {
+    head_root: PathBuf,
+    commit: String,
+    base: LidRepo,
+}
+
+impl BaseCache {
+    /// How many times a base project has been extracted from git.
+    #[must_use]
+    pub fn extractions(&self) -> usize {
+        self.extractions
+    }
+}
+
+/// [`lost_links_since`], reusing the base project in `cache` while `rev`
+/// still names the same commit. Resolving `rev` runs `git rev-parse` each
+/// time; only a moved revision runs `git archive` again.
+///
+/// # Errors
+/// As [`lost_links_since`].
+pub fn lost_links_since_cached(
+    head: &LidRepo,
+    rev: &str,
+    cache: &mut BaseCache,
+) -> Result<Vec<Finding>, LostLinksError> {
+    let commit = crate::git::commit_of(&head.root, rev)?;
+    let entry = match cache.entry.take() {
+        Some(e) if e.head_root == head.root && e.commit == commit => e,
+        _ => {
+            let (_dir, root) = crate::git::project_at(&head.root, &commit)?;
+            let base = load_base(&root, rev)?;
+            cache.extractions += 1;
+            CachedBase {
+                head_root: head.root.clone(),
+                commit,
+                base,
+            }
+        }
+    };
+    let findings = lost_links(&entry.base, head, rev);
+    cache.entry = Some(entry);
+    Ok(findings)
 }
 
 fn load_base(root: &Path, rev: &str) -> Result<LidRepo, LostLinksError> {

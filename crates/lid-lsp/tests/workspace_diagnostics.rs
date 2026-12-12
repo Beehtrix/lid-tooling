@@ -215,6 +215,26 @@ impl Session {
         }
     }
 
+    /// Wait for a `client/registerCapability` request registering `id`,
+    /// and return that registration.
+    fn wait_registration(&self, id: &str) -> Value {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(msg) = self.rx.recv_timeout(left) else {
+                panic!("timeout waiting for the registration of {id}");
+            };
+            if msg["method"] == "client/registerCapability"
+                && let Some(reg) = msg["params"]["registrations"]
+                    .as_array()
+                    .and_then(|regs| regs.iter().find(|r| r["id"] == id))
+            {
+                return reg.clone();
+            }
+            self.record(&msg);
+        }
+    }
+
     /// Drain messages for `window`, recording them.
     fn drain(&self, window: Duration) {
         let deadline = Instant::now() + window;
@@ -603,6 +623,40 @@ fn a_clean_repo_gets_a_summary_too() {
     assert_eq!(
         v,
         json!({"status": "checked", "errors": 0, "warnings": 0, "infos": 0, "files": []})
+    );
+}
+
+#[test]
+fn the_files_settings_results_and_base_read_are_watched() {
+    // Re-running the tests or moving the base revision changes no watched
+    // source file; the server asks to be told about those files too.
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("docs/arrows")).unwrap();
+    fs::create_dir_all(root.join("reports")).unwrap();
+    fs::write(root.join("reports/junit.xml"), "<testsuite name=\"t\"/>\n").unwrap();
+    fs::write(
+        root.join("docs/arrows/index.yaml"),
+        "schema_version: 2\narrows: {}\nsettings:\n  results: [reports/*.xml]\n  base: HEAD\n",
+    )
+    .unwrap();
+    let s = Session::start(&root);
+    let reg = s.wait_registration("lid-evidence-watcher");
+    assert_eq!(reg["method"], "workspace/didChangeWatchedFiles");
+    let globs: Vec<&str> = reg["registerOptions"]["watchers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["globPattern"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        globs,
+        [
+            "**/reports/*.xml",
+            "**/.git/HEAD",
+            "**/.git/refs/**",
+            "**/.git/packed-refs"
+        ]
     );
 }
 

@@ -198,6 +198,23 @@ pub fn base_findings(repo: &LidRepo) -> Result<Vec<Finding>, EvidenceError> {
     }
 }
 
+/// [`base_findings`] for a caller that checks the same project again and
+/// again (`lid-lsp`): the base project is extracted only when the commit
+/// `settings.base` names has moved since the last call with `cache`.
+///
+/// # Errors
+/// When the revision cannot be compared with.
+pub fn base_findings_cached(
+    repo: &LidRepo,
+    cache: &mut crate::lost_links::BaseCache,
+) -> Result<Vec<Finding>, EvidenceError> {
+    match repo.settings().base {
+        Some(rev) => crate::lost_links::lost_links_since_cached(repo, &rev, cache)
+            .map_err(|source| EvidenceError::Base { rev, source }),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The `proven-coverage` findings from the JUnit files `settings.results`
 /// matches, read from the project root; none when it is not set. The
 /// project names these files, so like `lid_check` it reads none outside it.

@@ -9,8 +9,10 @@ use std::path::Path;
 
 use lid_core::LidRepo;
 use lid_core::checks::{Check, CheckId, Severity};
-use lid_core::lost_links::{LostLinksError, lost_links_since};
-use lid_core::settings::{EvidenceError, base_findings, results_findings, results_from};
+use lid_core::lost_links::{BaseCache, LostLinksError, lost_links_since};
+use lid_core::settings::{
+    EvidenceError, base_findings, base_findings_cached, results_findings, results_from,
+};
 
 fn write(root: &Path, rel: &str, text: &str) {
     let p = root.join(rel);
@@ -175,6 +177,49 @@ fn settings_base_reports_lost_links() {
         matches!(got, Err(LostLinksError::NoProject { .. })),
         "{got:?}"
     );
+}
+
+#[test]
+fn a_cached_base_is_extracted_again_only_when_its_commit_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    if !git(dir.path(), &["--version"]) {
+        eprintln!("git is not on PATH; skipping");
+        return;
+    }
+    let root = dir.path();
+    project(root, "");
+    assert!(git(root, &["init", "-q"]));
+    assert!(git(root, &["add", "-A"]));
+    assert!(git(root, &["commit", "-q", "-m", "base"]));
+    // AUTH-001 loses its marker and its last citation.
+    write(
+        root,
+        "docs/intent/auth/auth-specs.md",
+        "# auth\n\n- [ ] **AUTH-001**: a.\n- [x] **AUTH-002**: b.\n- [x] **AUTH-003**: c.\n- [x] **AUTH-004**: d.\n",
+    );
+    write(
+        root,
+        "tests/auth.rs",
+        "// @spec AUTH-002\n#[test]\nfn two() {}\n// @spec AUTH-003, AUTH-004\nfn both() {}\n",
+    );
+    let repo = project_index(root, "settings:\n  base: HEAD\n");
+    let mut cache = BaseCache::default();
+    let first = base_findings_cached(&repo, &mut cache).unwrap();
+    assert_eq!(specs(&first), [("AUTH-001".to_owned(), Severity::Warning)]);
+    assert_eq!(specs(&first), specs(&base_findings(&repo).unwrap()));
+    // Unmoved: the same findings, from the same extraction.
+    assert_eq!(
+        specs(&base_findings_cached(&repo, &mut cache).unwrap()),
+        specs(&first)
+    );
+    assert_eq!(cache.extractions(), 1);
+
+    // HEAD moves to a commit where AUTH-001 is already uncited.
+    assert!(git(root, &["add", "-A"]));
+    assert!(git(root, &["commit", "-q", "-m", "drop"]));
+    let moved = base_findings_cached(&repo, &mut cache).unwrap();
+    assert_eq!(specs(&moved), Vec::<(String, Severity)>::new());
+    assert_eq!(cache.extractions(), 2);
 }
 
 /// Rewrite only the index, keeping the files the test changed.

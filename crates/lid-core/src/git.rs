@@ -98,6 +98,25 @@ pub fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf)
         .strip_prefix(&toplevel)
         .map_or_else(|_| PathBuf::new(), Path::to_path_buf);
 
+    let commit = commit_of(&toplevel, rev)?;
+
+    let dir = tempfile::Builder::new()
+        .prefix("lid-base-")
+        .tempdir()
+        .map_err(io_err(&std::env::temp_dir()))?;
+
+    extract(&toplevel, &commit, &relative, dir.path(), rev)?;
+    let project = dir.path().join(relative);
+    Ok((dir, project))
+}
+
+/// The commit `rev` names in the git repository holding `dir`, as a full
+/// hash.
+///
+/// # Errors
+/// [`GitError::NotFound`] without git, [`GitError::UnknownRevision`] when
+/// `rev` names no commit there (or `dir` is in no repository).
+pub fn commit_of(dir: &Path, rev: &str) -> Result<String, GitError> {
     // A revision starting with `-` would be read as an option.
     if rev.starts_with('-') {
         return Err(GitError::UnknownRevision {
@@ -106,7 +125,7 @@ pub fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf)
         });
     }
     let out = output(
-        git(&toplevel).args([
+        git(dir).args([
             "rev-parse",
             "--verify",
             "--quiet",
@@ -125,16 +144,7 @@ pub fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf)
             },
         });
     }
-    let commit = trimmed(&out.stdout);
-
-    let dir = tempfile::Builder::new()
-        .prefix("lid-base-")
-        .tempdir()
-        .map_err(io_err(&std::env::temp_dir()))?;
-
-    extract(&toplevel, &commit, &relative, dir.path(), rev)?;
-    let project = dir.path().join(relative);
-    Ok((dir, project))
+    Ok(trimmed(&out.stdout))
 }
 
 /// `git archive COMMIT [-- RELATIVE] | tar -x -C DEST`.
