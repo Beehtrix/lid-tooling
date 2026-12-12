@@ -196,3 +196,29 @@ async fn wrong_argument_type_is_invalid_params() {
     assert_eq!(error.code.0, -32602);
     assert!(error.message.contains("invalid type"), "{}", error.message);
 }
+
+// @spec MCP-072
+#[tokio::test]
+async fn an_index_that_does_not_load_is_reported_as_invalid_not_as_a_missing_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let arrows = dir.path().join("docs/arrows");
+    std::fs::create_dir_all(&arrows).unwrap();
+    std::fs::write(
+        arrows.join("index.yaml"),
+        "schema_version: 2\narrows:\n  - id: auth\n",
+    )
+    .unwrap();
+    let client = connect().await;
+    let result = call(
+        &client,
+        "lid_check",
+        json!({ "project_root": dir.path().to_string_lossy() }),
+    )
+    .await
+    .unwrap();
+    let message = text(&result);
+    assert_eq!(result.is_error, Some(true), "{message}");
+    assert!(message.starts_with("error: invalid index: "), "{message}");
+    assert!(!message.contains("not a LID repository"), "{message}");
+    assert!(message.contains("`arrows` must be a map"), "{message}");
+}

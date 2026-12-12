@@ -90,7 +90,7 @@ The server's instructions to the client say the same: every tool takes `project_
 
 ## Tools
 
-`lid-mcp` has 22 tools. Results are JSON text, except `lid_read_file` and `lid_get_decision`, which return the file's contents. Every `file` and `path` in a result is relative to the project root and `/`-separated, as `lidc` gives it. A failed call returns a result with `isError` set and the text `error: <message>`, naming the problem, such as an unknown segment or a duplicate spec ID.
+`lid-mcp` has 22 tools. Results are JSON text, except `lid_read_file` and `lid_get_decision`, which return the file's contents. Every `file` and `path` in a result is relative to the project root and `/`-separated, as `lidc` gives it. A failed call returns a result with `isError` set and the text `error: <message>`, naming the problem, such as an unknown segment or a duplicate spec ID. `not a LID repository` means no `docs/arrows/index.yaml` was found at or above `project_root`; `invalid index` means one was found but the project does not load from it, and gives the load error to fix.
 
 The write tools (`lid_add_segment`, `lid_update_segment`, `lid_add_spec`, `lid_update_spec_status`, `lid_update_spec_text`, and `lid_append_to_design_doc`) return `{action, rediscover_error}`: what was done, and why the project no longer loads after the write, or `null`. `lid_fix` returns `{applied, fixes}` instead, with `rediscover_error` added only when `apply` wrote a fix and the project no longer loads. `lid_add_spec` adds `warning` when the ID is below the file's `next:` (see below).
 

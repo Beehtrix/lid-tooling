@@ -8,6 +8,10 @@ pub enum McpToolError {
     #[error("not a LID repository: {0}")]
     NotALidRepo(String),
 
+    /// `docs/arrows/index.yaml` exists but the project does not load from it.
+    #[error("invalid index: {0}")]
+    InvalidIndex(String),
+
     #[error("schema_version {found} is not supported (supported: {supported:?})")]
     UnsupportedSchemaVersion {
         found: u32,

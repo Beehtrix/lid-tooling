@@ -31,7 +31,8 @@ impl RepoRegistry {
                 LidError::UnsupportedSchemaVersion { found, supported } => {
                     McpToolError::UnsupportedSchemaVersion { found, supported }
                 }
-                other => McpToolError::NotALidRepo(other.to_string()),
+                // The index was found, so the root is right: the files are not.
+                other => McpToolError::InvalidIndex(other.to_string()),
             })
     }
 
