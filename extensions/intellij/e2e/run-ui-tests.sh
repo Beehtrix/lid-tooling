@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run the real-IDE suite: start IntelliJ with the plugin on a fresh copy of
 # the shared fixture, wait for the Remote Robot server, run `uiTest`, then
-# shut the IDE down. Needs lid-lsp and lidc built (LID_BIN_DIR, default
-# <repo>/target/debug). On Linux without a display, run under xvfb-run.
+# shut the IDE down, deleting the copy and its log when the suite passes.
+# Needs lid-lsp and lidc built (LID_BIN_DIR, default <repo>/target/debug).
+# On Linux without a display, run under xvfb-run.
 set -euo pipefail
 
 # The tests reach the IDE on fixed ports: another IDE already on them (a
@@ -25,11 +26,20 @@ cd "$here"
 ./gradlew --no-daemon -q runIdeForUiTests -PlidProject="$project" >"$log" 2>&1 &
 ide=$!
 cleanup() {
+  status=$?
   pkill -P "$ide" 2>/dev/null || true
   kill "$ide" 2>/dev/null || true
   # The IDE runs as a grandchild of Gradle. This run's processes, and no
   # other IDE's, have its project copy on their command line.
   pkill -f -- "$project" 2>/dev/null || true
+  # A passing run leaves nothing behind; a failing one keeps the project
+  # copy the tests edited, and the IDE log, to look at.
+  if [ "$status" -eq 0 ]; then
+    rm -rf "$project"
+    if [ -z "${UI_IDE_LOG:-}" ]; then rm -f "$log"; fi
+  else
+    echo "kept for debugging: project $project, IDE log $log"
+  fi
 }
 trap cleanup EXIT
 

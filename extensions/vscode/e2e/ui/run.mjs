@@ -3,9 +3,12 @@
 //
 // ExTester keeps VS Code's user data under its storage folder, and VS
 // Code's IPC socket lives there; macOS caps socket paths at 103 chars, so
-// the storage must not sit under the (deep) repo checkout.
+// the storage must not sit under the (deep) repo checkout. It is per
+// checkout (EXTEST_STORAGE overrides it), so UI runs from two checkouts do
+// not share VS Code's user data or overwrite each other's lid.serverPath.
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -17,7 +20,8 @@ const repoRoot = resolve(extRoot, '..', '..');
 const exe = process.platform === 'win32' ? 'lid-lsp.exe' : 'lid-lsp';
 const serverPath = process.env.LID_LSP_PATH ?? join(repoRoot, 'target', 'debug', exe);
 
-const storage = process.env.EXTEST_STORAGE ?? join(tmpdir(), 'lid-extest');
+const checkout = createHash('sha256').update(extRoot).digest('hex').slice(0, 8);
+const storage = process.env.EXTEST_STORAGE ?? join(tmpdir(), `lid-extest-${checkout}`);
 mkdirSync(storage, { recursive: true });
 const settings = join(storage, 'lid-settings.json');
 writeFileSync(

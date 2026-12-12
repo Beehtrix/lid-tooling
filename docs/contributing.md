@@ -86,7 +86,7 @@ npx @vscode/vsce package --skip-license
 ```
 
 - The Jest tests cover the helpers in `src/lib/`: the check summary, code extensions, the Navigator shell and semantic tokens.
-- `test:e2e` and `test:ui` open `extensions/test-fixtures` against a real `lid-lsp`. They use `LID_LSP_PATH`, or `target/debug/lid-lsp` when it is unset, so run `cargo build -p lid-lsp -p lid-cli` first. Both download a VS Code build on first run. On Linux without a display, run them under `xvfb-run -a`.
+- `test:e2e` and `test:ui` open `extensions/test-fixtures` against a real `lid-lsp`. They use `LID_LSP_PATH`, or `target/debug/lid-lsp` when it is unset, so run `cargo build -p lid-lsp -p lid-cli` first. Both download a VS Code build on first run; `test:ui` keeps it, with that VS Code's user data, in `$TMPDIR/lid-extest-<hash of the checkout>` (`EXTEST_STORAGE` overrides it), so runs from two checkouts do not share settings. On Linux without a display, run them under `xvfb-run -a`.
 - A local `vsce package` has no bundled `lid-lsp`: the release workflow copies the platform binary into `server/` before packaging. A locally built VSIX uses `lid.serverPath`, or `lid-lsp` on `PATH`.
 
 ## IntelliJ plugin
@@ -108,7 +108,7 @@ cd extensions/intellij
 
 The bundled binary must be named `lid-lsp-<triple>`: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` or `x86_64-pc-windows-msvc.exe`.
 
-The real-IDE UI suite is `e2e/run-ui-tests.sh`. It starts IntelliJ with the plugin on a copy of `extensions/test-fixtures`, runs the `uiTest` task against it, and shuts the IDE down. The tests reach the IDE on ports 8082 (Remote Robot) and 9222 (the Navigator's DevTools), so the script refuses to start while anything listens on either. It needs `lid-lsp` and `lidc` built (`LID_BIN_DIR`, default `target/debug`). CI runs it, and the VS Code suites, in `.github/workflows/ide-e2e.yml`.
+The real-IDE UI suite is `e2e/run-ui-tests.sh`. It starts IntelliJ with the plugin on a copy of `extensions/test-fixtures`, runs the `uiTest` task against it, and shuts the IDE down. The tests reach the IDE on ports 8082 (Remote Robot) and 9222 (the Navigator's DevTools), so the script refuses to start while anything listens on either. A passing run deletes the project copy and the IDE log; a failing one keeps them and prints where they are. It needs `lid-lsp` and `lidc` built (`LID_BIN_DIR`, default `target/debug`). CI runs it, and the VS Code suites, in `.github/workflows/ide-e2e.yml`.
 
 ## Orca plugin
 
