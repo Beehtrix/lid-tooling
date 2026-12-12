@@ -284,9 +284,9 @@ settings:
 Opt-in: it runs only when named in `settings.enable`, `settings.checks`, `--only` or the `checks` parameter of `lid_check`. Each
 spec line, ignoring a trailing marker such as `(eval)` or `*(eval)*`, is checked three ways:
 
-- **EARS form:** the text starts with `The`, `When`, `While`, `Where` or `If` and contains `shall`, as in `When …,
-  the system shall …`. Clauses can be chained: `While …, when …, the system shall …`.
-- **One obligation:** `shall` appears once. A line with two states two requirements.
+- **EARS form:** the text starts with `The`, `When`, `While`, `Where` or `If` and contains `shall`, both in any case
+  (`SHALL` counts), as in `When …, the system shall …`. Clauses can be chained: `While …, when …, the system shall …`.
+- **One obligation:** `shall` appears once, in any case. A line with two states two requirements.
 - **Imprecise terms:** no term listed in `settings.ears_lint.imprecise_terms` appears in the text, matched as a whole
   word or phrase, ignoring case. There is no default list.
 

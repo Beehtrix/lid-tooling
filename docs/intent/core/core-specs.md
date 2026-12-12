@@ -36,7 +36,7 @@ prefix: CORE
 ## Opt-in checks
 
 - [x] **CORE-020**: Where a check is opt-in, the system shall run it only when `--only`, the `checks` parameter, `settings.checks` or `settings.enable` names it.
-- [x] **CORE-021**: When ears-lint runs and a spec line does not start with The, When, While, Where or If, or has no obligation keyword, the system shall report an ears-lint warning at the spec line.
+- [x] **CORE-021**: When ears-lint runs and a spec line does not start with The, When, While, Where or If, or has no obligation keyword, each matched ignoring case, the system shall report an ears-lint warning at the spec line.
 - [x] **CORE-022**: When ears-lint runs and a spec line states more than one obligation, the system shall report an ears-lint warning that counts them at the spec line.
 - [x] **CORE-023**: When ears-lint runs and a spec line uses a term listed in `settings.ears_lint.imprecise_terms`, ignoring case and trailing markers, the system shall report an ears-lint warning at the spec line.
 - [x] **CORE-025**: Where settings.enable lists a check, the system shall run it in addition to the project's other checks, unless specific checks are requested.

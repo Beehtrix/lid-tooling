@@ -6,7 +6,8 @@
 //!
 //! - be in an EARS form: start with `The `, `When `, `While `, `Where ` or
 //!   `If ` and contain the word `shall` (clauses may chain, as in
-//!   `While …, when …, the … shall …`);
+//!   `While …, when …, the … shall …`), both in any case, so RFC 2119's
+//!   `SHALL` counts too;
 //! - state one obligation: `shall` appears once;
 //! - avoid every term listed in `settings.ears_lint.imprecise_terms`,
 //!   matched case-insensitively as a whole word or phrase.
@@ -20,8 +21,9 @@ use super::{Category, Check, CheckId, Finding, Location, Severity};
 
 pub struct EarsLintCheck;
 
-/// The words an EARS requirement may start with, each followed by a space.
-const EARS_STARTS: [&str; 5] = ["The ", "When ", "While ", "Where ", "If "];
+/// The words an EARS requirement may start with, each followed by a space,
+/// in lower case: they are matched ignoring case.
+const EARS_STARTS: [&str; 5] = ["the ", "when ", "while ", "where ", "if "];
 
 impl Check for EarsLintCheck {
     fn id(&self) -> CheckId {
@@ -50,9 +52,10 @@ impl Check for EarsLintCheck {
 
 fn lint(file: &SpecFile, line: &SpecLine, terms: &[&str], out: &mut Vec<Finding>) {
     let text = strip_trailing_markers(&line.text);
+    let lower = text.to_lowercase();
     let id = &line.id;
-    let shalls = count_whole_word(text, "shall");
-    if shalls == 0 || !EARS_STARTS.iter().any(|s| text.starts_with(s)) {
+    let shalls = count_whole_word(&lower, "shall");
+    if shalls == 0 || !EARS_STARTS.iter().any(|s| lower.starts_with(s)) {
         out.push(finding(
             file,
             line,
@@ -72,7 +75,6 @@ fn lint(file: &SpecFile, line: &SpecLine, terms: &[&str], out: &mut Vec<Finding>
             "give each obligation its own spec line and ID",
         ));
     }
-    let lower = text.to_lowercase();
     for term in terms {
         if count_whole_word(&lower, &term.to_lowercase()) > 0 {
             out.push(finding(
@@ -231,15 +233,8 @@ mod tests {
 
     #[test]
     fn a_line_not_in_ears_form_is_reported_at_the_spec_line() {
-        let f = EarsLintCheck.run(&repo(
-            &[
-                "Users can log in.",
-                "the system shall log in.",
-                "The system logs in.",
-            ],
-            &[],
-        ));
-        assert_eq!(f.len(), 3, "{f:?}");
+        let f = EarsLintCheck.run(&repo(&["Users can log in.", "The system logs in."], &[]));
+        assert_eq!(f.len(), 2, "{f:?}");
         assert_eq!(
             f[0].message,
             "spec `AUTH-001` is not in an EARS form (The … shall …; When/While/Where/If …, the … shall …)"
@@ -253,6 +248,26 @@ mod tests {
             PathBuf::from("/fake/root/docs/intent/auth/auth-specs.md")
         );
         assert_eq!(loc.line, Some(10));
+    }
+
+    #[test]
+    fn shall_and_the_ears_starts_match_in_any_case() {
+        let got = messages(
+            &[
+                "The system SHALL log in.",
+                "the system Shall log out.",
+                "WHEN a user logs in, THE SYSTEM SHALL issue a token.",
+                "if the token expires, then the system shall reject the call.",
+            ],
+            &[],
+        );
+        assert_eq!(got, Vec::<String>::new());
+        assert_eq!(
+            messages(&["The system SHALL log in and SHALL log out."], &[]),
+            [
+                "spec `AUTH-001` has 2 obligations (`shall` appears 2 times); split it into one spec each"
+            ]
+        );
     }
 
     #[test]

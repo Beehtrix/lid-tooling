@@ -180,9 +180,9 @@ sections into two.",
                 "Spec lines are in an EARS form, state one obligation and avoid the project's imprecise terms",
                 "Opt-in: it runs only when named in `settings.enable`, `settings.checks`, `--only` or the `checks` parameter of `lid_check`. Each \
 spec line, ignoring a trailing marker such as `(eval)` or `*(eval)*`, is checked three ways:\n\n\
-- **EARS form:** the text starts with `The`, `When`, `While`, `Where` or `If` and contains `shall`, as in `When …, \
-the system shall …`. Clauses can be chained: `While …, when …, the system shall …`.\n\
-- **One obligation:** `shall` appears once. A line with two states two requirements.\n\
+- **EARS form:** the text starts with `The`, `When`, `While`, `Where` or `If` and contains `shall`, both in any case \
+(`SHALL` counts), as in `When …, the system shall …`. Clauses can be chained: `While …, when …, the system shall …`.\n\
+- **One obligation:** `shall` appears once, in any case. A line with two states two requirements.\n\
 - **Imprecise terms:** no term listed in `settings.ears_lint.imprecise_terms` appears in the text, matched as a whole \
 word or phrase, ignoring case. There is no default list.\n\n\
 **Fix:** rewrite the line in an EARS form, split it into one spec per `shall`, or replace the term with a condition a \
