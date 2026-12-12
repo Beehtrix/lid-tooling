@@ -448,8 +448,18 @@ pub fn write_project_in(root: &Path, p: &GenProject, layout: Layout) {
             root,
             &format!("docs/arrows/{}/overview.md", def.id),
             // The flat layout writes bare bullets with a note or a section
-            // after the path, which must not become part of it.
-            &if flat {
+            // after the path, which must not become part of it, or for every
+            // other pool segment (the nested one included, whose files only
+            // its arrow doc finds) a references table with a header row, a
+            // pending path, and a label naming two sections.
+            &if flat && seg.pool % 2 == 0 {
+                format!(
+                    "# {}\n\n## Overview\n\n## References\n\n| Artifact | Location |\n|---|---|\n| HLD sections | `docs/high-level-design.md` |\n| LLD | `{}` |\n| EARS specs | `{}` §Specs, pending `docs/specs/later-specs.md` |\n| Design spec | `docs/notes.md` |\n| Tests | (none yet) |\n",
+                    def.id,
+                    def.design_rel_in(layout),
+                    def.specs_rel_in(layout)
+                )
+            } else if flat {
                 format!(
                     "# {}\n\n## Overview\n\n## References\n\n### LLD\n- {} (the design)\n\n### EARS\n- {} §Specs\n",
                     def.id,

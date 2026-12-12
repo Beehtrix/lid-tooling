@@ -115,23 +115,109 @@ pub struct Model {
     pub listed: BTreeMap<String, Vec<String>>,
 }
 
+/// The section a references-table row is about, from the words of its first
+/// column (project-layout.md §Arrow docs): `HLD`, `high-level`/`high level`;
+/// `LLD`, `design`; `EARS`, `spec…`; `test…`, `eval…`; `code`, `source`,
+/// `src`. A label naming two sections, or none, names none.
+fn table_row_section(label: &str) -> Option<&'static str> {
+    let label = label
+        .to_lowercase()
+        .replace("high-level design", "hld")
+        .replace("high level design", "hld")
+        .replace("high-level", "hld")
+        .replace("high level", "hld");
+    let words: Vec<&str> = label
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let named: Vec<&'static str> = [
+        ("HLD", &["hld"][..]),
+        ("LLD", &["lld", "design"]),
+        ("EARS", &["ears", "spec"]),
+        ("Tests", &["test", "eval"]),
+        ("Code", &["code", "source", "src"]),
+    ]
+    .into_iter()
+    .filter(|(_, keys)| words.iter().any(|w| keys.iter().any(|k| w.starts_with(k))))
+    .map(|(section, _)| section)
+    .collect();
+    match named[..] {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// A path as an arrow doc's references give it: it has a `/` or a known
+/// file extension.
+fn looks_like_path(path: &str) -> bool {
+    path.contains('/')
+        || Path::new(path).extension().is_some_and(|e| {
+            [
+                "md", "yaml", "yml", "rs", "ts", "tsx", "py", "go", "java", "scala",
+            ]
+            .contains(&e.to_string_lossy().as_ref())
+        })
+}
+
+/// The section and paths of one references-table row (`| LLD | `x.md` |`):
+/// each code span in a column after the first, except one right after the
+/// word "pending". A separator row names no section.
+fn table_row_refs(line: &str) -> Option<(&'static str, Vec<String>)> {
+    let inner = line.trim().strip_prefix('|')?;
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    let mut cells = inner.split('|');
+    let section = table_row_section(&cells.next()?.replace('`', ""))?;
+    let mut paths = Vec::new();
+    for cell in cells {
+        // Odd pieces of a `-split are code spans, even ones the text between.
+        let pieces: Vec<&str> = cell.split('`').collect();
+        for (k, span) in pieces.iter().enumerate().skip(1).step_by(2) {
+            if k + 1 >= pieces.len() {
+                break; // an unclosed backtick
+            }
+            let pending = pieces[k - 1]
+                .split(|c: char| !c.is_alphanumeric())
+                .rfind(|w| !w.is_empty())
+                .is_some_and(|w| w.eq_ignore_ascii_case("pending"));
+            let path = span.trim();
+            if !pending && looks_like_path(path) {
+                paths.push(path.to_owned());
+            }
+        }
+    }
+    Some((section, paths))
+}
+
 /// The paths an arrow doc lists under `### EARS` and `### LLD` in its
-/// `## References` (project-layout.md §Arrow docs), root-relative.
+/// `## References`, or gives in a table there on an `EARS` or `LLD` row
+/// (project-layout.md §Arrow docs), root-relative.
 fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
     let (mut ears, mut lld) = (Vec::new(), Vec::new());
+    let mut add = |sec: &str, path: &str| {
+        let list = if sec == "EARS" { &mut ears } else { &mut lld };
+        // A path both listed and tabled is one reference.
+        if !list.iter().any(|p| p == path) {
+            list.push(path.to_owned());
+        }
+    };
     let mut in_refs = false;
     let mut section: Option<&str> = None;
+    // Under a `###` that names no one section: its tables are not read.
+    let mut unknown = false;
     for line in text.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             in_refs = h.trim() == "References";
             section = None;
+            unknown = false;
             continue;
         }
         if let Some(h) = line.strip_prefix("### ") {
             let words: Vec<&str> = h.split_whitespace().collect();
             let named = |w: &&&str| ["HLD", "LLD", "EARS", "Tests", "Code"].contains(*w);
+            let one = words.iter().filter(named).count() == 1;
+            unknown = !(one && words.first().is_some_and(|f| named(&f)));
             section = match words.first() {
-                Some(&first) if in_refs && words.iter().filter(named).count() == 1 => {
+                Some(&first) if in_refs && one => {
                     Some(first).filter(|f| *f == "EARS" || *f == "LLD")
                 }
                 _ => None,
@@ -140,6 +226,16 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
         }
         if line.starts_with('#') {
             section = None;
+            continue;
+        }
+        if in_refs && !unknown && line.trim_start().starts_with('|') {
+            if let Some((sec, paths)) = table_row_refs(line)
+                && (sec == "EARS" || sec == "LLD")
+            {
+                for p in paths {
+                    add(sec, &p);
+                }
+            }
             continue;
         }
         let (Some(sec), Some(bullet)) = (
@@ -160,9 +256,8 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
                 .next()
                 .unwrap_or_default(),
         };
-        if path.contains('/') || Path::new(path).extension().is_some_and(|e| e == "md") {
-            let list = if sec == "EARS" { &mut ears } else { &mut lld };
-            list.push(path.to_owned());
+        if looks_like_path(path) {
+            add(sec, path);
         }
     }
     (ears, lld)
@@ -1003,5 +1098,35 @@ impl Model {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_references_table_gives_ears_and_lld_rows() {
+        let doc = "# a\n\n## References\n\n\
+            | LLD | `docs/llds/a.md` |\n\
+            |---|---|\n\
+            | EARS specs | `docs/x/a-specs.md` §Specs, pending `docs/specs/b.md` |\n\
+            | Design spec | `docs/notes.md` |\n\
+            | Source | `src/a.rs` |\n\
+            \n### EARS\n- `docs/x/a-specs.md`\n\
+            \n### Notes and LLD\n| LLD | `docs/hidden.md` |\n\
+            \n## Other\n| LLD | `docs/outside.md` |\n";
+        let (ears, lld) = arrow_refs(doc);
+        assert_eq!(ears, ["docs/x/a-specs.md"]);
+        assert_eq!(lld, ["docs/llds/a.md"]);
+    }
+
+    #[test]
+    fn a_table_row_label_names_exactly_one_section() {
+        assert_eq!(table_row_section("High-level design"), Some("HLD"));
+        assert_eq!(table_row_section("Specs"), Some("EARS"));
+        assert_eq!(table_row_section("Evals"), Some("Tests"));
+        assert_eq!(table_row_section("Design spec"), None);
+        assert_eq!(table_row_section("---"), None);
     }
 }
