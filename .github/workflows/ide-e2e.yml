@@ -107,7 +107,16 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: intellij-ide-log
-          path: |
-            ${{ runner.temp }}/ide.log
-            extensions/intellij/build/idea-sandbox/**/log/**
+          path: ${{ runner.temp }}/ide.log
+          retention-days: 7
+      # The sandbox of a custom runIde task gets the task's name as a suffix
+      # (log-runIdeForUiTests), so match any log* directory, and fail loudly
+      # if the layout changes and nothing matches.
+      - name: Upload IDE sandbox logs
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: intellij-sandbox-log
+          path: extensions/intellij/build/idea-sandbox/**/log*/**
+          if-no-files-found: error
           retention-days: 7
