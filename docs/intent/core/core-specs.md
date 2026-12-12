@@ -25,6 +25,7 @@ prefix: CORE
 - [x] **CORE-013**: Where a subdirectory holds its own docs/arrows/index.yaml, the system shall not scan it as part of the enclosing project.
 - [x] **CORE-014**: When an ID's longest-prefix owner is another spec file, the system shall report a spec-id-format warning at the ID.
 - [x] **CORE-015**: If a `@spec` mention sits inside a code span in a comment, then the system shall not read it as a citation.
+- [x] **CORE-036**: If a specs file's frontmatter `next:` is not a whole number, then the system shall report a spec-id-format error at that line, offer no next spec ID for the file, and refuse to add a spec to it.
 - [x] **CORE-016**: While a specs file records `next:`, editor completion shall not offer a spec ID below it.
 - [x] **CORE-017**: When a design doc's decisions table has only its header row, the system shall report an lld-decisions info, not a warning.
 - [x] **CORE-019**: If a settings entry in index.yaml names an unknown check, an invalid severity or a baseline path outside the project, then the system shall ignore it and report it as a schema finding.

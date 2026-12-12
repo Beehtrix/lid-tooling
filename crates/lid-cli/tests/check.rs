@@ -194,6 +194,36 @@ fn check_reports_schema_error_with_exit_one() {
         .stdout(contains("phantom-segment"));
 }
 
+// @spec CORE-036
+#[test]
+fn malformed_next_fails_check_and_next_id() {
+    let dir = tempfile::tempdir().unwrap();
+    make_minimal_repo(dir.path(), "");
+    fs::write(
+        dir.path().join("docs/intent/auth/auth-specs.md"),
+        "---\nnext: 43 # keep\n---\n# auth\n\n- [x] **AUTH-001**: ok.\n",
+    )
+    .unwrap();
+
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["check", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stdout(contains("spec-id-format"))
+        .stdout(contains("auth-specs.md:2"))
+        .stdout(contains("`next:` is `43 # keep`"));
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["next-id", "auth"])
+        .assert()
+        .code(2)
+        .stderr(contains("`43 # keep`, not a whole number"));
+}
+
 #[test]
 fn malformed_spec_id_is_a_finding_not_a_load_error() {
     let dir = tempfile::tempdir().unwrap();

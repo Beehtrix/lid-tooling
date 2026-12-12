@@ -22,6 +22,8 @@ use crate::model::{MalformedSpecReason, SpecId};
 
 const INVALID_ID_FIX: &str =
     "fix the spec ID so it matches `^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$` and contains a digit";
+const INVALID_NEXT_FIX: &str =
+    "write `next:` as a whole number, one past the highest spec number ever issued, or remove it";
 const NEAR_MISS_FIX: &str =
     "write it as `- [x] **ID**: text`, at the start of the line, with `[ ]`, `[x]` or `[D]`";
 
@@ -49,16 +51,21 @@ impl Check for SpecIdFormatCheck {
         let mut findings = Vec::new();
         for spec_file in &repo.specs {
             for bad in &spec_file.malformed {
-                let (not_loaded, remediation) = match &bad.reason {
-                    MalformedSpecReason::InvalidId { .. } => ("", INVALID_ID_FIX),
-                    _ => ("; it is not loaded as a spec", NEAR_MISS_FIX),
+                let (what, not_loaded, remediation) = match &bad.reason {
+                    MalformedSpecReason::InvalidId { .. } => ("spec line", "", INVALID_ID_FIX),
+                    MalformedSpecReason::InvalidNext { .. } => (
+                        "frontmatter",
+                        "; no spec ID is offered for this file until it is fixed",
+                        INVALID_NEXT_FIX,
+                    ),
+                    _ => ("spec line", "; it is not loaded as a spec", NEAR_MISS_FIX),
                 };
                 findings.push(Finding {
                     related: Vec::new(),
                     check: CheckId::SpecIdFormat,
                     severity: Severity::Error,
                     category: Category::Schema,
-                    message: format!("malformed spec line: {}{not_loaded}", bad.reason),
+                    message: format!("malformed {what}: {}{not_loaded}", bad.reason),
                     location: Some(Location {
                         path: spec_file.path.clone(),
                         line: Some(bad.line),

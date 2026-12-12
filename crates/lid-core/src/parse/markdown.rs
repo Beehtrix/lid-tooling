@@ -647,6 +647,8 @@ pub fn parse_spec_file(content: &str, source_path: &Path) -> SpecFile {
     let mut prefix: Option<String> = None;
     let mut malformed: Vec<MalformedSpecLine> = Vec::new();
     let mut prefixes: Option<Vec<String>> = None;
+    // The frontmatter's last `next:`: its line, text and value.
+    let mut next: Option<(usize, String, String)> = None;
 
     // YAML frontmatter state: detect `---` on the very first line.
     let mut first_line = true;
@@ -667,6 +669,19 @@ pub fn parse_spec_file(content: &str, source_path: &Path) -> SpecFile {
         if in_frontmatter {
             if raw_line.trim() == "---" {
                 in_frontmatter = false;
+                // The last `next:` is the one `frontmatter_value` reads.
+                if let Some((line, text, value)) = next.take()
+                    && value.parse::<u64>().is_err()
+                {
+                    malformed.push(MalformedSpecLine {
+                        line,
+                        text,
+                        reason: MalformedSpecReason::InvalidNext { value },
+                    });
+                }
+            } else if let Some(val) = raw_line.strip_prefix("next:") {
+                let val = val.trim();
+                next = (!val.is_empty()).then(|| (line_no, raw_line.to_owned(), val.to_owned()));
             } else if let Some(val) = raw_line.strip_prefix("prefix:")
                 && !val.trim().is_empty()
             {
@@ -1679,6 +1694,26 @@ some prose
                 },
             }]
         );
+    }
+
+    // @spec CORE-036
+    #[test]
+    fn a_next_that_is_not_a_whole_number_is_malformed_at_its_line() {
+        let f = parse("---\nnext: 7\nnext: 43 # keep\nprefix: A\n---\n- [x] **A-001**: x\n");
+        assert_eq!(
+            f.malformed,
+            vec![MalformedSpecLine {
+                line: 3,
+                text: "next: 43 # keep".into(),
+                reason: MalformedSpecReason::InvalidNext {
+                    value: "43 # keep".into()
+                },
+            }]
+        );
+        assert_eq!(f.specs.len(), 1);
+        for fine in ["---\nnext: 43\n---\n", "---\nnext:\n---\n", "next: x\n"] {
+            assert_eq!(parse(fine).malformed, vec![], "{fine}");
+        }
     }
 
     #[test]

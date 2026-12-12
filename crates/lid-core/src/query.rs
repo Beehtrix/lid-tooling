@@ -22,6 +22,8 @@ pub enum QueryError {
     NoSpecsFile(String),
     #[error("segment '{0}' has no usable spec prefix")]
     NoPrefix(String),
+    #[error("`next:` in {file} is `{value}`, not a whole number")]
+    InvalidNext { file: String, value: String },
 }
 
 /// A filter over every spec line in the project. Every field that is set
@@ -170,7 +172,8 @@ impl LidRepo {
     /// `lid_add_spec` would assign it. Reads only.
     ///
     /// # Errors
-    /// When the segment is unknown, has no specs file, or no usable prefix.
+    /// When the segment is unknown, has no specs file, no usable prefix, or a
+    /// `next:` that is not a whole number.
     pub fn next_spec_id_for(&self, segment: &str) -> Result<(SpecId, &SpecFile), QueryError> {
         if !self.has_segment(segment) {
             return Err(QueryError::UnknownSegment(segment.to_owned()));
@@ -178,6 +181,13 @@ impl LidRepo {
         let file = self
             .segment_spec_file(segment)
             .ok_or_else(|| QueryError::NoSpecsFile(segment.to_owned()))?;
+        let text = std::fs::read_to_string(self.root.join(&file.path)).unwrap_or_default();
+        if let Err(value) = crate::spec_ids::recorded_next(&text) {
+            return Err(QueryError::InvalidNext {
+                file: file.path.display().to_string(),
+                value,
+            });
+        }
         let id = self
             .next_spec_id(file)
             .ok_or_else(|| QueryError::NoPrefix(segment.to_owned()))?;

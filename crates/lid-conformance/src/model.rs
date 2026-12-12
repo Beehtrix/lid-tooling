@@ -420,6 +420,7 @@ fn parse_spec_file(root: &Path, path: &Path) -> SpecFile {
     let lines: Vec<&str> = text.lines().collect();
     let mut declared = None;
     let mut body_start = 0;
+    let mut bad_next = None;
     if lines.first().map(|l| l.trim_end()) == Some("---")
         && let Some(end) = (1..lines.len()).find(|&j| lines[j].trim_end() == "---")
     {
@@ -427,6 +428,15 @@ fn parse_spec_file(root: &Path, path: &Path) -> SpecFile {
             if let Some(v) = l.strip_prefix("prefix:") {
                 declared = Some(v.trim().to_owned());
             }
+        }
+        // §Spec IDs: the last `next:`, when not blank, must be a whole number.
+        if let Some((i, v)) = (1..end)
+            .rev()
+            .find_map(|i| Some((i, lines[i].strip_prefix("next:")?.trim())))
+            && !v.is_empty()
+            && v.parse::<u64>().is_err()
+        {
+            bad_next = Some(i + 1);
         }
         body_start = end + 1;
     }
@@ -439,7 +449,7 @@ fn parse_spec_file(root: &Path, path: &Path) -> SpecFile {
         .unwrap_or_default();
     let hidden = hidden_lines(&lines);
     let mut specs = Vec::new();
-    let mut malformed = Vec::new();
+    let mut malformed: Vec<usize> = bad_next.into_iter().collect();
     for (i, raw) in lines.iter().enumerate().skip(body_start) {
         if hidden.contains(&i) {
             continue;

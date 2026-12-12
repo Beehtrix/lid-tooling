@@ -147,6 +147,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
   not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown
   citations in them are reported as you type.
+- A specs file's `next:` that is not a whole number (`next: 43 # keep`) is a `spec-id-format` error at its line, and
+  `lidc next-id` and `lid_next_spec_id` fail naming the value and completion offers no ID. They read it as no mark at
+  all, so an ID below the user's mark was offered.
 - The editor's quick fix that adds an undefined ID to its spec file ends the new line with `\r\n` in a CRLF file,
   instead of leaving it with mixed line endings.
 - An arrow-doc reference bullet with nested sub-bullets keeps its own path, instead of being replaced by the last

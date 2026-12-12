@@ -75,16 +75,29 @@ pub fn is_valid_prefix(prefix: &str) -> bool {
     SpecId::parse(&format!("{prefix}-001")).is_ok_and(|id| id.prefix() == Some(prefix))
 }
 
+/// The `next:` high-water mark in a specs file's frontmatter: `Ok(None)`
+/// when there is none, and `Err` with the value as written when it is not a
+/// whole number (`next: 43 # keep`).
+///
+/// # Errors
+/// The value as written, when it is present but not a whole number.
+pub fn recorded_next(specs_text: &str) -> Result<Option<u64>, String> {
+    match crate::parse::markdown::frontmatter_value(specs_text, "next") {
+        None => Ok(None),
+        Some(v) => v.parse::<u64>().map(Some).map_err(|_| v),
+    }
+}
+
 /// `id`, or the specs file's `next:` high-water mark when that is higher.
 ///
 /// `specs_text` is the specs file's content; its frontmatter `next: <n>`
 /// records the highest number issued plus one, so an ID that was deleted is
 /// not offered again. The result keeps `id`'s prefix and zero-padding width.
+/// `None` when `next:` is not a whole number ([`recorded_next`]): no ID is
+/// offered rather than one that may be below the mark.
 #[must_use]
 pub fn at_least_recorded_next(id: SpecId, specs_text: &str) -> Option<SpecId> {
-    let floor = crate::parse::markdown::frontmatter_value(specs_text, "next")
-        .and_then(|v| v.parse::<u64>().ok());
-    let Some(floor) = floor else {
+    let Some(floor) = recorded_next(specs_text).ok()? else {
         return Some(id);
     };
     let (prefix, digits) = split_number(id.as_str())?;
@@ -135,6 +148,22 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<SpecId> {
         list.iter().map(|s| SpecId::parse(s).unwrap()).collect()
+    }
+
+    // @spec CORE-036
+    #[test]
+    fn a_malformed_next_offers_no_id() {
+        let id = SpecId::parse("AUTH-005").unwrap();
+        assert_eq!(
+            recorded_next("---\nnext: 43 # keep\n---\n"),
+            Err("43 # keep".to_owned())
+        );
+        assert_eq!(recorded_next("---\nnext: 43\n---\n"), Ok(Some(43)));
+        assert_eq!(recorded_next("# no frontmatter\n"), Ok(None));
+        assert_eq!(
+            at_least_recorded_next(id, "---\nnext: 43 # keep\n---\n"),
+            None
+        );
     }
 
     fn next(prefix: &str, list: &[&str]) -> Option<String> {

@@ -76,9 +76,9 @@ impl From<QueryError> for McpToolError {
         match e {
             QueryError::UnknownSegment(s) => Self::SegmentNotFound(s),
             QueryError::UnknownSpec(s) => Self::SpecNotFound(s),
-            e @ (QueryError::NoSpecsFile(_) | QueryError::NoPrefix(_)) => {
-                Self::InvalidInput(e.to_string())
-            }
+            e @ (QueryError::NoSpecsFile(_)
+            | QueryError::NoPrefix(_)
+            | QueryError::InvalidNext { .. }) => Self::InvalidInput(e.to_string()),
         }
     }
 }

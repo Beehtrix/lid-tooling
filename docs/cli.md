@@ -330,7 +330,7 @@ Text output is one row per spec, `ID  status  file:line  text`, with the text cu
 lidc next-id <segment>
 ```
 
-Prints the ID `lid_add_spec` would assign next in the segment, for example `TASK-004`, and nothing else, so it can be captured in a shell variable. It is one past the highest number of the specs file's prefix used anywhere in the project, and never below the file's `next:` frontmatter. No file is changed. `--json` prints `{spec_id, file}`. An unknown segment, a segment with no specs file, or one with no usable prefix is an error.
+Prints the ID `lid_add_spec` would assign next in the segment, for example `TASK-004`, and nothing else, so it can be captured in a shell variable. It is one past the highest number of the specs file's prefix used anywhere in the project, and never below the file's `next:` frontmatter. No file is changed. `--json` prints `{spec_id, file}`. An unknown segment, a segment with no specs file, one with no usable prefix, or a `next:` that is not a whole number is an error.
 
 ## lidc refs
 

@@ -143,6 +143,9 @@ pub enum MalformedSpecReason {
     /// Spec-shaped, but differs from `- [x] **ID**: text` in some other
     /// way, such as extra spaces or no text after the colon.
     NotCanonical,
+    /// Not a spec line: the frontmatter's `next:` high-water mark is not a
+    /// whole number (`next: 43 # keep`); `value` is what it says.
+    InvalidNext { value: String },
 }
 
 impl std::fmt::Display for MalformedSpecReason {
@@ -161,6 +164,9 @@ impl std::fmt::Display for MalformedSpecReason {
             Self::NoColonAfterId => f.write_str("the bold ID is not followed directly by `:`"),
             Self::IdNotBold { id } => write!(f, "the ID is not in bold: write `**{id}**`"),
             Self::NotCanonical => f.write_str("unexpected spacing, or no text after the colon"),
+            Self::InvalidNext { value } => {
+                write!(f, "`next:` is `{value}`, not a whole number")
+            }
         }
     }
 }
