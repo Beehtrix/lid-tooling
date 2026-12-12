@@ -215,7 +215,9 @@ or, when it has no `file` (or an empty one), when its `classname` split at `.`, 
 read as a path, end the file's path without its extension. So surefire's `com.example.AuthTest` and
 `com.example.AuthTest$Inner` both belong to `src/test/java/com/example/AuthTest.java`, and pytest's
 `tests.test_auth.TestLogin` to `tests/test_auth.py` (pytest's default `junit_family=xunit2` writes no `file`; pass
-`-o junit_family=xunit1` if you want it). Symbolic links in a glob are followed, and a directory it cannot read is an
+`-o junit_family=xunit1` if you want it). A cargo-nextest binary ID `CRATE::BIN` also matches `CRATE/tests/BIN.rs`,
+so `lid-cli::check` reports on `crates/lid-cli/tests/check.rs`; that needs the crate's directory to be named like the
+crate, and unit tests inside `src/` are not matched. Symbolic links in a glob are followed, and a directory it cannot read is an
 error. For each `[x]` spec
 a test cites, a failing case in one of its test files is a [`proven-coverage`](checks.md#proven-coverage) error; no
 matching case, or only skipped ones, is a warning; a passing case proves it. The findings are added to the checks

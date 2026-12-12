@@ -305,7 +305,8 @@ Runs only with `lidc check --results GLOB`, the `results` parameter of `lid_chec
 never run, or failing. This check joins each `[x]` spec's test citations to the test cases reported for those files:
 a case whose `file` attribute is the cited file's path, or a `/`-bounded suffix of it, or, without a `file`, whose
 `classname`, split at `.`, `::` and `$`, has leading parts that read as a path end the path without its extension
-(so a nested class or a pytest test class still names its file). Within a file, each citation is joined
+(so a nested class or a pytest test class still names its file), or is a cargo-nextest binary ID `CRATE::BIN` for a
+path ending `CRATE/tests/BIN.rs`. Within a file, each citation is joined
 to its own test where it can be: the test named on the citation's line or on the first line under it past attributes
 and decorators (`fn`, `def`, `func`, `fun` or `void` NAME, or `it("…")` / `test("…")`); citations stacked on
 consecutive comment lines share the test under the last. Its cases are those whose `name` is NAME, ends with it after `::`,

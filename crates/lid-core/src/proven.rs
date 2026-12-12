@@ -51,7 +51,8 @@ enum CaseFile {
     /// Each leading run of the `classname`'s segments (split at `.`, `::`
     /// and `$`) as a path. The classname may name a class inside the file
     /// (a nested Java class, a pytest test class), so any leading run of its
-    /// segments may be the file.
+    /// segments may be the file. A cargo-nextest binary ID (`CRATE::BIN`)
+    /// adds the integration test path it names, `CRATE/tests/BIN`.
     Class(Vec<String>),
     /// Neither: the case reports on no file.
     Unknown,
@@ -62,11 +63,21 @@ impl CaseFile {
         if let Some(file) = case.file.as_deref().filter(|f| !f.is_empty()) {
             Self::File(normalize(file))
         } else if let Some(class) = &case.classname {
+            let nextest = class
+                .split_once("::")
+                .filter(|(krate, bin)| {
+                    !bin.contains("::")
+                        && ![*krate, *bin]
+                            .iter()
+                            .any(|p| p.is_empty() || p.contains(['.', '/', '$']))
+                })
+                .map(|(krate, bin)| format!("{krate}/tests/{bin}"));
             let class = class.replace("::", ".").replace('$', ".");
             let segments: Vec<&str> = class.split('.').filter(|s| !s.is_empty()).collect();
             Self::Class(
                 (1..=segments.len())
                     .map(|n| segments[..n].join("/"))
+                    .chain(nextest)
                     .collect(),
             )
         } else {
@@ -634,6 +645,35 @@ mod tests {
         let f = proven_coverage(&r, &cases);
         assert_eq!(f.len(), 1, "{f:?}");
         assert_eq!(f[0].spec.as_ref().unwrap().as_str(), "AUTH-002");
+        assert_eq!(f[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn a_nextest_binary_id_matches_the_crate_integration_test() {
+        let r = repo(
+            &[("AUTH-001", Implemented), ("AUTH-002", Implemented)],
+            &[
+                (
+                    "AUTH-001",
+                    "crates/lid-cli/tests/check.rs",
+                    CitationKind::Test,
+                ),
+                (
+                    "AUTH-002",
+                    "crates/lid-cli/tests/stamp.rs",
+                    CitationKind::Test,
+                ),
+            ],
+        );
+        let cases = [
+            case(None, Some("lid-cli::check"), Outcome::Failed),
+            case(None, Some("lid-cli::stamp"), Outcome::Passed),
+            // Another crate's binary of the same name is not this file's.
+            case(None, Some("lid-core::stamp"), Outcome::Failed),
+        ];
+        let f = proven_coverage(&r, &cases);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].spec.as_ref().unwrap().as_str(), "AUTH-001");
         assert_eq!(f[0].severity, Severity::Error);
     }
 
