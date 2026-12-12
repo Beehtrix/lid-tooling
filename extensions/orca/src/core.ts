@@ -399,6 +399,9 @@ export function activateWith(orca: OrcaWorkerApi, deps: Deps): () => void {
     }),
     // Chat agents fire no tool hooks; they only report status. Reload when an agent
     // stops (done, blocked, waiting) rather than on every update while it works.
+    // Deliberately not filtered by event.workspaceId: an agent in another worktree of the
+    // same repository can change files this one shares, and a reload is debounced and
+    // idempotent, so an extra one costs little.
     orca.events.on('agent.status.changed', (event) => {
       if (event.state !== 'working') scheduleReload()
     }),

@@ -519,6 +519,16 @@ for (const state of ['done', 'blocked', 'waiting'] as const) {
   })
 }
 
+test('an agent stopping in another workspace also tells the focused one to reload', async () => {
+  // Agents in other worktrees of the same repository can change files this workspace shares.
+  const { mount, server } = setup()
+  const worker = await mount()
+  await tick()
+  await worker.emit('agent.status.changed', { ...status('done'), workspaceId: 'proj::/work/blog' })
+  await tick()
+  assert.deepEqual(watchedFilesSent(server()), changed(1))
+})
+
 test('agent status while working does not', async () => {
   const { mount, server } = setup()
   const worker = await mount()

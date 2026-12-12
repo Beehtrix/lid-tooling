@@ -86,7 +86,7 @@ The check re-runs (the plugin tells `lid-lsp` to reload) when:
 
 - a file is saved in Orca's editor;
 - an agent in a terminal finishes a tool call;
-- any agent, terminal or chat, finishes a turn or stops to ask for input;
+- any agent, terminal or chat, finishes a turn or stops to ask for input, in any workspace: an agent in another worktree of the same repository can change files this one shares;
 - a watched LID file changes;
 - you switch workspace.
 
