@@ -633,6 +633,44 @@ fn mcp_append_to_design_doc_stub_matches_init_scaffold() {
     assert!(doc.ends_with("Some notes.\n"), "{doc}");
 }
 
+// @spec MCP-076
+#[test]
+fn mcp_append_to_design_doc_adds_headless_content_to_the_last_section() {
+    // On a new doc the last section is the scaffold's Decisions &
+    // Alternatives, so a table without its own heading is read as decisions.
+    let decisions_finding = |content: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        adversarial(dir.path());
+        fs::remove_file(dir.path().join("docs/intent/task/task-design.md")).unwrap();
+        let mut m = Mcp::start();
+        let r = m.call(
+            "lid_append_to_design_doc",
+            &json!({"project_root": dir.path(), "segment_id": "task", "content": content}),
+        );
+        assert!(!r.failed(), "{}", r.text);
+        let v = m
+            .call("lid_check", &json!({"project_root": dir.path()}))
+            .json();
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| {
+                f["check"] == "lld-decisions"
+                    && f["location"]["path"] == "docs/intent/task/task-design.md"
+            })
+            .map(|f| f["message"].as_str().unwrap().to_owned())
+    };
+    let table = "| Endpoint | Method |\n|---|---|\n| /a | GET |";
+
+    assert_eq!(decisions_finding(table), None);
+    let under_heading = decisions_finding(&format!("## Endpoints\n\n{table}")).unwrap();
+    assert!(
+        under_heading.contains("table with no rows yet"),
+        "{under_heading}"
+    );
+}
+
 // @spec MCP-054
 #[test]
 fn mcp_write_then_external_edit_is_seen() {

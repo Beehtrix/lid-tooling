@@ -42,8 +42,10 @@ pub struct AppendToDesignDocInput {
     pub project_root: String,
     /// The segment whose design doc to append to (e.g. `"auth"`).
     pub segment_id: String,
-    /// Markdown content to append. A blank line is inserted before the content
-    /// when the file already exists so sections are separated.
+    /// Markdown content to append, at the end of the doc. Start it with its
+    /// own `## ` heading: without one it joins the doc's last section, which
+    /// in a new doc is `## Decisions & Alternatives`. A blank line is
+    /// inserted before the content when the file already exists.
     pub content: String,
 }
 

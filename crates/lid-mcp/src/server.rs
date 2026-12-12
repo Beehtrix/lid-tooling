@@ -299,7 +299,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "Append markdown content to the segment's existing design doc, the {segment}-design.md file wherever it sits under docs/intent/. When there is none, creates it with a stub header at docs/intent/[{parent}/]{segment}/{segment}-design.md. Fails if the segment has more than one design doc."
+        description = "Append markdown content to the segment's existing design doc, the {segment}-design.md file wherever it sits under docs/intent/. When there is none, creates it with a stub header at docs/intent/[{parent}/]{segment}/{segment}-design.md, ending with the `## Decisions & Alternatives` table. The content is appended as given, at the end of the doc, so start it with its own `## ` heading: without one it joins the doc's last section, and a table there is read as decision rows. Fails if the segment has more than one design doc."
     )]
     async fn lid_append_to_design_doc(
         &self,
