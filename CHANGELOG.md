@@ -156,6 +156,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
   not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown
   citations in them are reported as you type.
+- `lidc explain`, the `lid://checks/<id>` resources and `docs/checks.md` say how to fix the findings of every
+  check: `implementing-artifacts`, `spec-id-format`, `lld-decisions`, `decisions-structure` and `arrow-doc-structure`
+  had no **Fix:** guidance.
 - A `schema` finding for an `index.yaml` entry the loader repaired (an unknown `status`, a bad `taxonomy` cluster or
   `settings` value) carries the line of the entry, instead of none. The docs now say that `--only` or `checks`
   without `schema` leaves these reports out while the repaired values are still used.

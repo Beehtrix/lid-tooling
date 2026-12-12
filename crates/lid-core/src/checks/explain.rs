@@ -75,7 +75,8 @@ segments in it.\n\n\
             Self::ImplementingArtifacts => (
                 "error",
                 "Every path in a spec file's `**Implementing artifacts**:` list exists",
-                "A spec file can list the files that implement it under `**Implementing artifacts**:`. Each of those paths must exist.",
+                "A spec file can list the files that implement it under `**Implementing artifacts**:`. Each of those paths must exist.\n\n\
+**Fix:** correct the path, or remove it from the list if the file is gone.",
             ),
             Self::SpecIdFormat => (
                 "error, warning",
@@ -85,7 +86,9 @@ segments in it.\n\n\
 vanish.\n\
 - **Error:** the same ID defined twice in the project.\n\
 - **Warning:** an ID that does not start with the `prefix:` declared at the top of its spec file.\n\n\
-The exact form is in [Project layout](project-layout.md).",
+The exact form is in [Project layout](project-layout.md).\n\n\
+**Fix:** rewrite the line in the exact form, give one of two specs that share an ID the next free one (`lidc \
+next-id`), and make the ID and the file's `prefix:` agree.",
             ),
             Self::ReverseOrphan => (
                 "error",
@@ -136,13 +139,18 @@ doc's `## References`. Otherwise nothing leads to it.\n\n\
                 "A design doc should have a `## Decisions & Alternatives` table with at least one row (warning). A table with only \
 its header row, as `lidc init` scaffolds it, is an info instead, so a fresh project passes `--fail-on warning`. A \
 segment with a non-empty `decisions/` folder is exempt. When more than half the rows are marked `[inferred]`, an info \
-says so: the decisions were reconstructed from the code, not recorded when they were made.",
+says so: the decisions were reconstructed from the code, not recorded when they were made.\n\n\
+**Fix:** add a row for each decision the design makes: what was decided, what was chosen, the alternatives and \
+why. Check rows marked `[inferred]` with the people who made the decisions, and drop the marker once they are \
+confirmed.",
             ),
             Self::DecisionsStructure => (
                 "warning",
                 "Decision docs have a title, belong to a segment and cite no specs",
                 "A decision doc, in `docs/decisions/` or `docs/intent/<segment>/decisions/`, must have an H1 title, its folder must be a \
-segment that exists, and it must not cite specs with `@spec`.",
+segment that exists, and it must not cite specs with `@spec`.\n\n\
+**Fix:** give the doc a `# Title`, move it to `docs/decisions/` or the folder of a segment in `index.yaml`, and \
+cite the specs from tests or code instead.",
             ),
             Self::PathCoherentPrefix => (
                 "warning",
@@ -163,7 +171,9 @@ loaded from spec files, so these are invisible to every other check.\n\n\
                 "`## References` subsections have names the tools recognise",
                 "The tools recognise a `###` subsection under `## References` by its first word: `HLD`, `LLD`, `EARS`, `Tests` or \
 `Code`. A heading such as `### Tests / Evals` is fine. A heading with an unknown first word, or one that names two \
-sections, is reported, and its paths do not count for anything.",
+sections, is reported, and its paths do not count for anything.\n\n\
+**Fix:** start the heading with `HLD`, `LLD`, `EARS`, `Tests` or `Code`, and split a heading that names two \
+sections into two.",
             ),
             Self::EarsLint => (
                 "warning",
@@ -268,6 +278,13 @@ mod tests {
                 "{} missing from CheckId::ALL",
                 check.id()
             );
+        }
+    }
+
+    #[test]
+    fn every_explanation_says_how_to_fix_its_findings() {
+        for id in CheckId::ALL {
+            assert!(id.explain().details.contains("**Fix:**"), "{id}");
         }
     }
 

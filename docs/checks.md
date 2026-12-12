@@ -135,6 +135,8 @@ Every path listed under an arrow doc's `## References`, as `###` bullets (`### H
 
 A spec file can list the files that implement it under `**Implementing artifacts**:`. Each of those paths must exist.
 
+**Fix:** correct the path, or remove it from the list if the file is gone.
+
 ### `orphan`
 
 Every design doc (`*-design.md`) and spec file (`*-specs.md`) under `docs/intent/` must be listed under some arrow
@@ -154,6 +156,9 @@ The tools recognise a `###` subsection under `## References` by its first word: 
 `Code`. A heading such as `### Tests / Evals` is fine. A heading with an unknown first word, or one that names two
 sections, is reported, and its paths do not count for anything.
 
+**Fix:** start the heading with `HLD`, `LLD`, `EARS`, `Tests` or `Code`, and split a heading that names two sections
+into two.
+
 ## Spec lines
 
 ### `spec-id-format`
@@ -165,6 +170,9 @@ sections, is reported, and its paths do not count for anything.
 - **Warning:** an ID that does not start with the `prefix:` declared at the top of its spec file.
 
 The exact form is in [Project layout](project-layout.md).
+
+**Fix:** rewrite the line in the exact form, give one of two specs that share an ID the next free one
+(`lidc next-id`), and make the ID and the file's `prefix:` agree.
 
 #### Other `spec-id-format` findings
 
@@ -245,10 +253,16 @@ its header row, as `lidc init` scaffolds it, is an info instead, so a fresh proj
 segment with a non-empty `decisions/` folder is exempt. When more than half the rows are marked `[inferred]`, an info
 says so: the decisions were reconstructed from the code, not recorded when they were made.
 
+**Fix:** add a row for each decision the design makes: what was decided, what was chosen, the alternatives and why.
+Check rows marked `[inferred]` with the people who made the decisions, and drop the marker once they are confirmed.
+
 ### `decisions-structure`
 
 A decision doc, in `docs/decisions/` or `docs/intent/<segment>/decisions/`, must have an H1 title, its folder must be a
 segment that exists, and it must not cite specs with `@spec`.
+
+**Fix:** give the doc a `# Title`, move it to `docs/decisions/` or the folder of a segment in `index.yaml`, and cite
+the specs from tests or code instead.
 
 ## Opt-in checks
 
