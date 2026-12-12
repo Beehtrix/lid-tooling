@@ -517,16 +517,22 @@ fn marker_of<'h>(caps: &regex::Captures<'h>) -> Option<regex::Match<'h>> {
 /// text at the **end** of the returned 0-based line. That line is the empty
 /// one after a trailing newline (or line 0 of an empty file), where the text
 /// is `line` plus a newline. When `content` lacks a trailing newline, it is
-/// the last line and the text starts with the missing newline. A line index
-/// rather than a byte offset, so an editor can place it in its own position
-/// encoding.
+/// the last line and the text starts with the missing newline. The newline
+/// is `\r\n` when `content` already uses it, so a CRLF file stays CRLF. A
+/// line index rather than a byte offset, so an editor can place it in its
+/// own position encoding.
 #[must_use]
 pub fn append_spec_line_edit(content: &str, line: &str) -> (usize, String) {
     let lines = content.lines().count();
-    if content.is_empty() || content.ends_with('\n') {
-        (lines, format!("{line}\n"))
+    let nl = if content.contains("\r\n") {
+        "\r\n"
     } else {
-        (lines - 1, format!("\n{line}\n"))
+        "\n"
+    };
+    if content.is_empty() || content.ends_with('\n') {
+        (lines, format!("{line}{nl}"))
+    } else {
+        (lines - 1, format!("{nl}{line}{nl}"))
     }
 }
 
@@ -2046,7 +2052,18 @@ prefix: CORE
             (1, "\nL\n".to_owned())
         );
         assert_eq!(append_spec_line_edit("", "L"), (0, "L\n".to_owned()));
-        assert_eq!(append_spec_line_edit("# a\r\n", "L"), (1, "L\n".to_owned()));
+    }
+
+    #[test]
+    fn append_spec_line_edit_keeps_crlf_line_endings() {
+        assert_eq!(
+            append_spec_line_edit("# a\r\n", "L"),
+            (1, "L\r\n".to_owned())
+        );
+        assert_eq!(
+            append_spec_line_edit("# a\r\n- [ ] **A-1**: x", "L"),
+            (1, "\r\nL\r\n".to_owned())
+        );
     }
 
     #[test]
