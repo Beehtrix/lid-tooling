@@ -319,6 +319,7 @@ function insideWorkspace(root, file) {
 function activateWith(orca, deps2) {
   let watching;
   let session;
+  let statusRoot;
   let newestSync = 0;
   let stopped = false;
   const timers = /* @__PURE__ */ new Set();
@@ -447,6 +448,8 @@ function activateWith(orca, deps2) {
       if (!(retry && failed2)) return session.ready;
     }
     stopSession();
+    if (statusRoot !== void 0 && statusRoot !== root) showStatus(void 0).catch(log);
+    statusRoot = root;
     const mine = { root, ready: Promise.resolve({ ok: false, message: "" }), settled: void 0, stopped: false };
     session = mine;
     mine.ready = start(mine);
@@ -468,6 +471,7 @@ function activateWith(orca, deps2) {
     if (!resolved.ok) {
       stopSession();
       watch3(void 0);
+      statusRoot = void 0;
       await showStatus(void 0);
       if (tell) tellPage({ type: "serverUnavailable", message: resolved.notice });
       return;

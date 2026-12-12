@@ -90,6 +90,8 @@ export function insideWorkspace(root: string, file: string): string | undefined 
 export function activateWith(orca: OrcaWorkerApi, deps: Deps): () => void {
   let watching: { root: string; dispose(): void } | undefined
   let session: Session | undefined
+  // The root the status item last spoke for, so a switch can clear what it showed.
+  let statusRoot: string | undefined
   // Follows focus: only the newest sync may act, since workspace.list can be slow.
   let newestSync = 0
   let stopped = false
@@ -234,6 +236,10 @@ export function activateWith(orca: OrcaWorkerApi, deps: Deps): () => void {
       if (!(retry && failed)) return session.ready
     }
     stopSession()
+    // The status item still shows the previous workspace's result: hide it until the new
+    // lid-lsp reports, rather than show counts that belong elsewhere.
+    if (statusRoot !== undefined && statusRoot !== root) showStatus(undefined).catch(log)
+    statusRoot = root
     const mine: Session = { root, ready: Promise.resolve({ ok: false, message: '' }), settled: undefined, stopped: false }
     session = mine
     mine.ready = start(mine)
@@ -259,6 +265,7 @@ export function activateWith(orca: OrcaWorkerApi, deps: Deps): () => void {
     if (!resolved.ok) {
       stopSession()
       watch(undefined)
+      statusRoot = undefined
       await showStatus(undefined)
       if (tell) tellPage({ type: 'serverUnavailable', message: resolved.notice })
       return

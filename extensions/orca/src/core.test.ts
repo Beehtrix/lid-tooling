@@ -615,6 +615,24 @@ test('moving to a workspace that is not a LID project stops the server and says 
   assert.deepEqual(lastStatus(host), { id: 'lid-check', visible: false })
 })
 
+test('moving to another LID workspace clears the previous workspace\'s check result', async () => {
+  const { host, mount, servers } = setup()
+  const worker = await mount()
+  await tick()
+  servers[0]!.send('lid/checkSummary', { status: 'checked', errors: 2, warnings: 1, infos: 0, files: [] })
+  await tick()
+  assert.equal((lastStatus(host) as { text: string }).text, 'LID: 2 errors, 1 warning')
+  host.respond('workspace.readContext', blog.context)
+  host.respond('workspace.list', blog.list)
+  await worker.emit('workspace.changed', { context: null })
+  await tick()
+  assert.equal(servers.length, 2)
+  assert.deepEqual(lastStatus(host), { id: 'lid-check', visible: false })
+  servers[1]!.send('lid/checkSummary', { status: 'checked', errors: 0, warnings: 0, infos: 0, files: [] })
+  await tick()
+  assert.equal((lastStatus(host) as { text: string }).text, 'LID')
+})
+
 test('a server that finishes starting after focus moved away is stopped and not used', async () => {
   const slow = fakeServer()
   let finish: (result: StartResult) => void = () => undefined

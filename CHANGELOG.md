@@ -86,6 +86,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 - `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
   the wrong repository.
+- The Orca status item no longer shows the previous workspace's check result after switching to another LID
+  workspace: it is hidden until the new workspace's `lid-lsp` reports.
 - In a `schema_version: 1` project, `lidc impact` and `lid_impact` map a design doc under `docs/llds/` or a specs file
   without the `-specs` suffix to the segment whose arrow doc lists it under `### LLD` or `### EARS`, instead of
   reporting it unmapped.

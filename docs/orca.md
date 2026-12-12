@@ -90,7 +90,7 @@ The check re-runs (the plugin tells `lid-lsp` to reload) when:
 - a watched LID file changes;
 - you switch workspace.
 
-Changes made outside Orca, in another editor or by `git checkout`, show up at the next of these, or when you press the item. Saves are never held up or altered by it. The item is hidden in workspaces that are not LID projects.
+Changes made outside Orca, in another editor or by `git checkout`, show up at the next of these, or when you press the item. Saves are never held up or altered by it. The item is hidden in workspaces that are not LID projects, and after you switch to another LID workspace until that workspace's check has run.
 
 Pressing the item, or running **LID: Run lidc check** from the command palette, opens a terminal running `lidc check`, which lists the findings, and focuses it. Doing it again in the same workspace closes the `lidc check` terminal the plugin opened there before, so there is one such tab per workspace. A terminal you opened yourself is never closed. After Orca restarts the plugin, the next press opens a new tab without closing the old one.
 
