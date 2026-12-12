@@ -91,6 +91,40 @@ async fn tools_list_returns_every_tool() {
     );
 }
 
+/// docs/mcp.md's tool tables list every registered tool, once, and its
+/// stated tool count is right.
+#[tokio::test]
+async fn the_mcp_docs_list_exactly_the_registered_tools() {
+    let client = connect().await;
+    let mut registered: Vec<String> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect();
+    registered.sort();
+
+    let doc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/mcp.md"),
+    )
+    .unwrap();
+    let tools = &doc[doc.find("\n## Tools\n").unwrap()..];
+    let tools = &tools[..tools[1..].find("\n## ").map_or(tools.len(), |i| i + 1)];
+    let mut documented: Vec<String> = tools
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `"))
+        .filter_map(|l| l.split_once('`'))
+        .map(|(name, _)| name.to_owned())
+        .filter(|name| name.starts_with("lid_"))
+        .collect();
+    documented.sort();
+    assert_eq!(documented, registered, "docs/mcp.md tool tables");
+
+    let count = format!("`lid-mcp` has {} tools.", registered.len());
+    assert!(tools.contains(&count), "docs/mcp.md should say {count}");
+}
+
 #[tokio::test]
 async fn server_info_names_lid_mcp() {
     let client = connect().await;
