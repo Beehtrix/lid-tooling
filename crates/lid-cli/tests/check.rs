@@ -194,6 +194,34 @@ fn check_reports_schema_error_with_exit_one() {
         .stdout(contains("phantom-segment"));
 }
 
+// @spec CORE-039
+#[test]
+fn index_repair_is_reported_at_its_line_unless_only_leaves_schema_out() {
+    use predicates::prelude::PredicateBooleanExt;
+    let dir = tempfile::tempdir().unwrap();
+    make_minimal_repo(dir.path(), "");
+    let index = dir.path().join("docs/arrows/index.yaml");
+    let text = fs::read_to_string(&index).unwrap();
+    fs::write(&index, text.replace("status: MAPPED", "status: BOGUS")).unwrap();
+
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["check", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stdout(contains("docs/arrows/index.yaml:4"))
+        .stdout(contains("BOGUS"));
+    // `--only` is an explicit choice of checks: leaving `schema` out leaves
+    // its repair reports out too.
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["check", "--only", "coverage", "--root"])
+        .arg(dir.path())
+        .assert()
+        .stdout(contains("BOGUS").not());
+}
+
 // @spec CORE-036
 #[test]
 fn malformed_next_fails_check_and_next_id() {

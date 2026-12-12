@@ -156,6 +156,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
   not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown
   citations in them are reported as you type.
+- A `schema` finding for an `index.yaml` entry the loader repaired (an unknown `status`, a bad `taxonomy` cluster or
+  `settings` value) carries the line of the entry, instead of none. The docs now say that `--only` or `checks`
+  without `schema` leaves these reports out while the repaired values are still used.
 - A specs file's `next:` that is not a whole number (`next: 43 # keep`) is a `spec-id-format` error at its line, and
   `lidc next-id` and `lid_next_spec_id` fail naming the value and completion offers no ID. They read it as no mark at
   all, so an ID below the user's mark was offered.

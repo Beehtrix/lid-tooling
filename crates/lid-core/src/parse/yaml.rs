@@ -52,7 +52,52 @@ pub fn load_from_str(content: &str, source_path: &Path) -> Result<ArrowIndex> {
     index
         .problems
         .extend(crate::settings::resolve(&index.settings).1);
+    for p in &mut index.problems {
+        p.line = key_line(content, &p.key);
+    }
     Ok(index)
+}
+
+/// The 1-based line of the dotted `key` (`arrows.auth.status`) in a block
+/// mapping, or of its deepest component written there; `None` when even
+/// the first is missing. Each component is looked for among the lines
+/// indented deeper than its parent, up to the next line that is not.
+fn key_line(content: &str, key: &str) -> Option<usize> {
+    let lines: Vec<&str> = content.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let is_key = |l: &str, name: &str| {
+        let t = l.trim_start();
+        [
+            format!("{name}:"),
+            format!("\"{name}\":"),
+            format!("'{name}':"),
+        ]
+        .iter()
+        .any(|k| t.starts_with(k.as_str()))
+    };
+    let mut found: Option<usize> = None;
+    let mut parent_indent: Option<usize> = None;
+    for name in key.split('.') {
+        let start = found.map_or(0, |i| i + 1);
+        let mut hit = None;
+        for (i, l) in lines.iter().enumerate().skip(start) {
+            let t = l.trim_start();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            if parent_indent.is_some_and(|p| indent(l) <= p) {
+                break;
+            }
+            if is_key(l, name) {
+                hit = Some(i);
+                break;
+            }
+        }
+        let Some(i) = hit else { break };
+        found = Some(i);
+        parent_indent = Some(indent(lines[i]));
+    }
+    found.map(|i| i + 1)
 }
 
 /// What LID expects, for a file that is YAML but not in LID's index format;
@@ -152,6 +197,7 @@ fn repair(value: &mut Value) -> Vec<IndexProblem> {
                         message: format!(
                             "taxonomy cluster `{name}` must be a list of segment IDs or `standalone`; it was ignored"
                         ),
+                        line: None,
                     });
                     drop.push(cluster.clone());
                 }
@@ -184,6 +230,7 @@ fn repair(value: &mut Value) -> Vec<IndexProblem> {
                 problems.push(IndexProblem {
                     key: format!("arrows.{name}.status"),
                     message,
+                    line: None,
                 });
             }
         }
@@ -303,6 +350,31 @@ arrows:
             idx.problems[0].message.contains("BOGUS"),
             "{:?}",
             idx.problems
+        );
+        // The bad status's own line; the segment's line when it has none.
+        let lines: Vec<Option<usize>> = idx.problems.iter().map(|p| p.line).collect();
+        assert_eq!(lines, [Some(5), Some(7)]);
+    }
+
+    #[test]
+    fn problems_carry_the_line_of_their_key() {
+        let idx = parse(
+            "schema_version: 2\n# a comment\ntaxonomy:\n  bad: {x: 1}\nsettings:\n  checks: [nope]\narrows:\n  \"status\":\n    detail: s.md\n  auth:\n    detail: a.md\n    status: NOPE\n",
+        )
+        .unwrap();
+        let got: Vec<(&str, Option<usize>)> = idx
+            .problems
+            .iter()
+            .map(|p| (p.key.as_str(), p.line))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("taxonomy.bad", Some(4)),
+                ("arrows.status.status", Some(8)),
+                ("arrows.auth.status", Some(12)),
+                ("settings.checks", Some(6)),
+            ]
         );
     }
 

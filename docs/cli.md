@@ -72,7 +72,7 @@ lidc check [--only ID,ID,...] [--fail-on error|warning|info] [--baseline FILE | 
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--only` | `settings.checks`, else all checks except the opt-in ones | Comma-separated check IDs to run. An unknown ID is an error (exit 2). |
+| `--only` | `settings.checks`, else all checks except the opt-in ones | Comma-separated check IDs to run. An unknown ID is an error (exit 2). Leaving out `schema` also leaves out the reports of [`index.yaml` entries the loader repaired](checks.md#entries-the-loader-repaired). |
 | `--fail-on` | `settings.fail_on`, else `error` | Lowest severity that makes the run fail (exit 1). |
 | `--baseline FILE` | `settings.baseline` | Report, and fail on, only findings the baseline file does not record. See [Baselines](#baselines). `FILE` is relative to the working directory; `settings.baseline` to the project root. |
 | `--no-baseline` | | Ignore `settings.baseline` and report every finding. |

@@ -51,7 +51,7 @@ pub(crate) fn problem_findings(repo: &LidRepo, keep: impl Fn(&str) -> bool) -> V
             message: p.message.clone(),
             location: Some(Location {
                 path: index_yaml.clone(),
-                line: None,
+                line: p.line,
             }),
             spec: None,
             remediation: Some(format!("fix `{}` in docs/arrows/index.yaml", p.key)),

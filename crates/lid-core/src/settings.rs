@@ -73,6 +73,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
             Err(e) => problems.push(IndexProblem {
                 key: "settings.checks".into(),
                 message: format!("settings.checks: {e}; it was ignored"),
+                line: None,
             }),
         }
     }
@@ -85,6 +86,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
             Err(e) => problems.push(IndexProblem {
                 key: "settings.enable".into(),
                 message: format!("settings.enable: {e}; it was ignored"),
+                line: None,
             }),
         }
     }
@@ -94,6 +96,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
                 problems.push(IndexProblem {
                     key: "settings.fail_on".into(),
                     message: format!("settings.fail_on: {e}; it was ignored"),
+                    line: None,
                 });
             })
             .ok()
@@ -107,6 +110,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
                 message: format!(
                     "settings.baseline `{v}` must be a path relative to the project root, without `..`; it was ignored"
                 ),
+                line: None,
             });
             None
         }
@@ -121,6 +125,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
                 message: format!(
                     "settings.results `{v}` must be a path or glob relative to the project root, without `..`; it was ignored"
                 ),
+                line: None,
             });
         }
     }
@@ -131,6 +136,7 @@ pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
                 message: format!(
                     "settings.base `{v}` must be a git revision such as `main`, not empty or starting with `-`; it was ignored"
                 ),
+                line: None,
             });
             None
         } else {

@@ -353,6 +353,7 @@ fn shape_problem(key: &str, shape: &str) -> IndexProblem {
     IndexProblem {
         key: key.to_owned(),
         message: format!("`{key}` must be {shape}; it was ignored"),
+        line: None,
     }
 }
 
@@ -366,6 +367,7 @@ fn unknown_setting(parent: &str, name: &str, known: &[&str]) -> IndexProblem {
     IndexProblem {
         key: format!("{parent}.{name}"),
         message: format!("unknown setting `{parent}.{name}`; it was ignored{hint}"),
+        line: None,
     }
 }
 
@@ -434,6 +436,10 @@ pub struct IndexProblem {
     /// The YAML path, such as `arrows.auth.status` or `taxonomy.core`.
     pub key: String,
     pub message: String,
+    /// 1-based line in `index.yaml` of the key, or of the nearest enclosing
+    /// key written there (a segment with no `status` gives the segment's
+    /// line); `None` when not even the top-level key is found.
+    pub line: Option<usize>,
 }
 
 /// Kind of relationship represented by an [`Edge`].

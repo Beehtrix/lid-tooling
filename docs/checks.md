@@ -107,6 +107,11 @@ that cannot be used.
 Statuses are upper case, so `ok` is unknown. A `standalone` cluster is a single segment named like the cluster; one whose
 name is not a valid segment ID is ignored too. An empty cluster (`core:`) is an empty list, not a finding.
 
+A repair is reported at the line of the key in `index.yaml` (`status:`), or of the segment when the key is missing.
+Repairs are `schema` findings, so a run that leaves `schema` out (`lidc check --only coverage`, or `lid_check` with
+`checks` that do not name it) does not report them, though the repaired values are still used: a segment whose
+status was unreadable counts as `UNMAPPED`.
+
 A `detail:` path is resolved against `docs/arrows/` and only has to exist, so it may point into the intent tree
 (`../intent/auth/auth-design.md`).
 

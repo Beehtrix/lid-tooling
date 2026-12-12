@@ -28,6 +28,7 @@ prefix: CORE
 - [x] **CORE-036**: If a specs file's frontmatter `next:` is not a whole number, then the system shall report a spec-id-format error at that line, offer no next spec ID for the file, and refuse to add a spec to it.
 - [x] **CORE-037**: When a spec is added with an ID numbered below its specs file's `next:` value, the system shall add it, leave `next:` unchanged, and return a warning naming the ID and the value.
 - [x] **CORE-038**: When a spec is added to an existing specs file, the system shall refuse an ID that does not start with the file's effective prefix, the one the next spec ID uses.
+- [x] **CORE-039**: When the system loads index.yaml with an entry it has to repair, the schema check shall report the repair at the line of the entry's key, or of its nearest enclosing key when the entry is missing.
 - [x] **CORE-016**: While a specs file records `next:`, editor completion shall not offer a spec ID below it.
 - [x] **CORE-017**: When a design doc's decisions table has only its header row, the system shall report an lld-decisions info, not a warning.
 - [x] **CORE-019**: If a settings entry in index.yaml names an unknown check, an invalid severity or a baseline path outside the project, then the system shall ignore it and report it as a schema finding.
