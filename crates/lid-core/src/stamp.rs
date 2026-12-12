@@ -86,6 +86,10 @@ pub enum StampError {
     NotImplemented(String),
     #[error("io error on {STAMPS_PATH}: {0}")]
     Io(#[from] std::io::Error),
+    #[error(
+        "{STAMPS_PATH} changed while stamping, perhaps by another `lidc stamp`; nothing was written, run it again"
+    )]
+    Changed,
 }
 
 /// The contents of the stamps file.
@@ -163,6 +167,13 @@ impl Stamps {
 /// # Errors
 /// A [`StampError`] when the file exists but cannot be read or parsed.
 pub fn read(root: &Path) -> Result<Option<Stamps>, StampError> {
+    read_text(root)?
+        .map(|text| Stamps::parse(&text))
+        .transpose()
+}
+
+/// The stamps file's text, or `None` when there is none.
+fn read_text(root: &Path) -> Result<Option<String>, StampError> {
     let path = root.join(STAMPS_PATH);
     if std::fs::symlink_metadata(&path).is_ok() {
         // inside_root strips the canonical root from the path before it
@@ -177,10 +188,31 @@ pub fn read(root: &Path) -> Result<Option<Stamps>, StampError> {
         }
     }
     match std::fs::read_to_string(&path) {
-        Ok(text) => Stamps::parse(&text).map(Some),
+        Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
+}
+
+/// [`write`] `stamps`, unless the stamps file no longer holds `read_as`,
+/// the text it held (or `None`: did not exist) when the stamps were read.
+/// Two runs that read the same file would otherwise both write it, and the
+/// second would drop the first's stamps.
+///
+/// The check and the write are not one atomic step, so this narrows the
+/// window for a lost update rather than closing it.
+///
+/// # Errors
+/// [`StampError::Changed`] when the file changed; otherwise as [`write`].
+fn write_if_unchanged(
+    root: &Path,
+    read_as: Option<&str>,
+    stamps: &Stamps,
+) -> Result<(), StampError> {
+    if read_text(root)?.as_deref() != read_as {
+        return Err(StampError::Changed);
+    }
+    write(root, stamps)
 }
 
 /// Write `stamps` to the project's stamps file, atomically.
@@ -237,7 +269,11 @@ pub fn stamp(repo: &LidRepo, ids: Option<&[SpecId]>, verdict: &str) -> Result<St
             .collect()
     };
 
-    let mut stamps = read(&repo.root)?.unwrap_or_default();
+    let read_as = read_text(&repo.root)?;
+    let mut stamps = match &read_as {
+        Some(text) => Stamps::parse(text)?,
+        None => Stamps::default(),
+    };
     let mut files = FileCache {
         texts: HashMap::new(),
         buffers: &on_disk,
@@ -259,7 +295,7 @@ pub fn stamp(repo: &LidRepo, ids: Option<&[SpecId]>, verdict: &str) -> Result<St
         });
     }
     stamped.sort_by(|a, b| a.id.cmp(&b.id));
-    write(&repo.root, &stamps)?;
+    write_if_unchanged(&repo.root, read_as.as_deref(), &stamps)?;
     Ok(Stamped {
         path: PathBuf::from(STAMPS_PATH),
         stamped,
@@ -732,6 +768,42 @@ mod tests {
             "a directory is not a missing file"
         );
         assert!(read(&dir.path().join("elsewhere")).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_stamps_file_changed_since_it_was_read_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stamp = |id: &str| Stamps {
+            version: STAMPS_VERSION,
+            stamps: [(
+                SpecId::parse(id).unwrap(),
+                Stamp {
+                    hash: "abc".into(),
+                    verdict: DEFAULT_VERDICT.into(),
+                },
+            )]
+            .into(),
+        };
+        // Another run creates the file after this one found none.
+        write(root, &stamp("A-1")).unwrap();
+        let theirs = fs::read_to_string(root.join(STAMPS_PATH)).unwrap();
+        assert!(matches!(
+            write_if_unchanged(root, None, &stamp("B-1")),
+            Err(StampError::Changed)
+        ));
+        // And changes it after this one read it.
+        write(root, &stamp("C-1")).unwrap();
+        assert!(matches!(
+            write_if_unchanged(root, Some(&theirs), &stamp("B-1")),
+            Err(StampError::Changed)
+        ));
+        let kept = read(root).unwrap().unwrap();
+        assert_eq!(kept, stamp("C-1"), "the other run's stamps survive");
+        // Unchanged since read: written.
+        let now = fs::read_to_string(root.join(STAMPS_PATH)).unwrap();
+        write_if_unchanged(root, Some(&now), &stamp("B-1")).unwrap();
+        assert_eq!(read(root).unwrap().unwrap(), stamp("B-1"));
     }
 
     #[test]

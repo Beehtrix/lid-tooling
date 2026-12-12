@@ -43,6 +43,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   of each implemented spec's text and of the block of every test citing it, with a verdict. A new `staleness` check
   (on by default, silent without the file) warns when a stamped spec or one of its test blocks has changed since,
   and when a stamp's spec is gone or no longer `[x]`. Moving or re-indenting a test keeps its hash; no git is needed.
+  A stamps file that changed while `lidc stamp` ran (another run, say) is not overwritten: the command fails and
+  can be run again.
 - `lidc check --results GLOB` (and `results` on `lid_check`) reads JUnit XML test results and reports, as
   `proven-coverage` findings, each `[x]` spec whose citing tests fail (error) or have no passing result, being
   skipped or never run (warning). Test cases are joined to cited test files by their `file` attribute, or by

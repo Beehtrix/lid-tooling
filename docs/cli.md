@@ -393,7 +393,7 @@ Records that implemented specs were reviewed against the tests that cite them, f
 | `ID…` | every implemented spec a test cites | The specs to stamp. Each must be defined and implemented (`[x]`); any other ID is an error (exit 2) and nothing is written. |
 | `--verdict TEXT` | `ok` | The verdict to record, a free string such as `ok` or `reviewed by alice`. |
 
-Entries for other specs are kept, so `lidc stamp AUTH-002` re-stamps one spec only. The file is written atomically. Text output is one row per spec, `ID  HASH  VERDICT`, then a count. `--json` prints `{path, stamped}`, each entry `{id, hash, verdict}`, the result of the `lid_stamp` MCP tool. A stamps file that cannot be parsed is an error (exit 2) and is not overwritten.
+Entries for other specs are kept, so `lidc stamp AUTH-002` re-stamps one spec only. The file is written atomically, and only if it still holds what was read: when it changed meanwhile, say by another `lidc stamp`, the command fails (exit 2) without writing, rather than drop the other run's stamps, and can simply be run again. Text output is one row per spec, `ID  HASH  VERDICT`, then a count. `--json` prints `{path, stamped}`, each entry `{id, hash, verdict}`, the result of the `lid_stamp` MCP tool. A stamps file that cannot be parsed is an error (exit 2) and is not overwritten.
 
 ```text
 $ lidc stamp AUTH-002 --verdict reviewed
