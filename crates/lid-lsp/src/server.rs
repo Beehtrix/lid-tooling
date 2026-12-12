@@ -80,15 +80,24 @@ use crate::navigator::{self, COMMANDS, Command, GraphChanged, GraphParams, PROTO
 /// watcher events.
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// The `warning` of a Navigator command whose edit was written but whose
+/// reload afterwards failed.
+const RELOAD_FAILED_WARNING: &str = "the edit was written, but reloading the project after it failed (see the lid-lsp log); diagnostics may be out of date until the next reload";
+
 /// What became of a reload request.
 #[derive(Debug, PartialEq, Eq)]
 enum Reload {
     Applied,
     /// A newer reload was requested while this one loaded.
     Superseded,
-    /// Nothing to load, or the load task died.
+    /// Nothing to load: the repo root is not known yet.
     Skipped,
+    /// The load task panicked; the previous snapshot is kept.
+    Panicked,
 }
+
+/// How the server loads the repo: [`load`], or a stand-in in tests.
+type Loader = fn(&Path, &StdMutex<BaseCache>) -> Load;
 
 /// The outcome of loading the repo and running every check.
 enum Load {
@@ -418,12 +427,18 @@ pub struct State {
     /// The [`evidence_globs`] registered with the client, so they are
     /// registered again only when the settings change.
     evidence_watchers: Arc<Mutex<Vec<String>>>,
+    /// Loads the repo; [`load`] but in tests.
+    loader: Loader,
 }
 
 impl LidServer {
     pub(crate) fn new(client: Client) -> Self {
+        Self::with_loader(client, load)
+    }
+
+    fn with_loader(client: Client, loader: Loader) -> Self {
         Self {
-            state: Arc::new(State::new(client)),
+            state: Arc::new(State::new(client, loader)),
         }
     }
 
@@ -439,9 +454,10 @@ impl LidServer {
 }
 
 impl State {
-    fn new(client: Client) -> Self {
+    fn new(client: Client, loader: Loader) -> Self {
         Self {
             client,
+            loader,
             store: DocStore::new(),
             repo: RwLock::new(None),
             repo_root: OnceCell::new(),
@@ -468,7 +484,8 @@ impl State {
         start: PathBuf,
     ) -> std::result::Result<Load, tokio::task::JoinError> {
         let cache = Arc::clone(&self.base_cache);
-        tokio::task::spawn_blocking(move || load(&start, &cache)).await
+        let loader = self.loader;
+        tokio::task::spawn_blocking(move || loader(&start, &cache)).await
     }
 
     /// Watch what `repo`'s settings read besides its files
@@ -589,7 +606,12 @@ impl State {
                 None
             }
             Err(e) => {
-                tracing::warn!(error = %e, "LID repo discovery task panicked");
+                // A defect in loading: say so in the status bar rather than
+                // leave it waiting for a first check that never comes.
+                tracing::error!(error = %e, "LID repo discovery task panicked");
+                let summary = check_summary::internal_error();
+                *self.last_load_error.lock().await = summary.message.clone();
+                self.send_summary(summary).await;
                 None
             }
         }
@@ -631,8 +653,13 @@ impl State {
         let loaded = match self.load_blocking(root).await {
             Ok(loaded) => loaded,
             Err(e) => {
-                tracing::warn!(error = %e, "repo reload task panicked — keeping previous snapshot");
-                return Reload::Skipped;
+                tracing::error!(error = %e, "repo reload task panicked — keeping previous snapshot");
+                let _publishing = self.publish_lock.lock().await;
+                if !current() {
+                    return Reload::Superseded;
+                }
+                self.send_summary(check_summary::internal_error()).await;
+                return Reload::Panicked;
             }
         };
         // The generation check, the store and the publish are one step under
@@ -737,11 +764,22 @@ impl State {
         .map_err(|e| internal(format!("edit task failed: {e}")))??;
         // Until the edit is in the cached snapshot, the next request would
         // validate against a stale one: retry past superseding reloads.
-        loop {
+        let reload = loop {
             let generation = self.reload_gen.fetch_add(1, Ordering::SeqCst) + 1;
-            if self.reload_now(generation).await != Reload::Superseded {
-                break;
+            let reload = self.reload_now(generation).await;
+            if reload != Reload::Superseded {
+                break reload;
             }
+        };
+        if reload == Reload::Panicked {
+            // The edit is on disk, so an error would misreport it; the cached
+            // snapshot is behind it. Have the client read the graph again,
+            // which the next reload will bring up to date.
+            self.send_graph_changed().await;
+            return Ok(serde_json::json!({
+                "message": message,
+                "warning": RELOAD_FAILED_WARNING,
+            }));
         }
         Ok(serde_json::json!({ "message": message }))
     }
@@ -1513,6 +1551,123 @@ mod tests {
             "**/docs/arrows/*.yaml",
         ] {
             assert!(globs.iter().any(|g| g == glob), "{glob} not watched");
+        }
+    }
+
+    /// A server whose every load panics, as a defect in `load` would, driven
+    /// in process: what it sends the client arrives on the receiver.
+    mod panicking_load {
+        use futures::StreamExt;
+        use serde_json::{Value, json};
+        use tokio::sync::mpsc;
+        use tower::Service;
+        use tower_lsp::LspService;
+        use tower_lsp::jsonrpc::Request;
+
+        use super::*;
+
+        #[allow(clippy::panic)]
+        fn panicking(_: &Path, _: &StdMutex<BaseCache>) -> Load {
+            panic!("a defect in loading");
+        }
+
+        struct Harness {
+            service: LspService<LidServer>,
+            sent: mpsc::UnboundedReceiver<Value>,
+        }
+
+        impl Harness {
+            /// Initialize a server on `root` that asks for `lid/checkSummary`.
+            async fn start(root: &Path) -> Self {
+                let (service, socket) =
+                    LspService::new(|client| LidServer::with_loader(client, panicking));
+                let (tx, sent) = mpsc::unbounded_channel();
+                tokio::spawn(socket.for_each(move |msg| {
+                    let _ = tx.send(serde_json::to_value(msg).unwrap());
+                    async {}
+                }));
+                let mut h = Self { service, sent };
+                h.call(
+                    Request::build("initialize")
+                        .id(1)
+                        .params(json!({
+                            "capabilities": {},
+                            "rootUri": Url::from_file_path(root).unwrap(),
+                            "initializationOptions": {"checkSummary": true},
+                        }))
+                        .finish(),
+                )
+                .await;
+                h.call(Request::build("initialized").params(json!({})).finish())
+                    .await;
+                h
+            }
+
+            async fn call(&mut self, req: Request) -> Option<Value> {
+                futures::future::poll_fn(|cx| self.service.poll_ready(cx))
+                    .await
+                    .unwrap();
+                let response = self.service.call(req).await.unwrap();
+                response.map(|r| serde_json::to_value(r).unwrap())
+            }
+
+            /// The first message sent with `method`.
+            async fn next(&mut self, method: &str) -> Value {
+                let wait = async {
+                    loop {
+                        let msg = self.sent.recv().await.unwrap();
+                        if msg["method"] == method {
+                            return msg;
+                        }
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(10), wait)
+                    .await
+                    .unwrap()
+            }
+        }
+
+        #[tokio::test]
+        async fn a_panicking_discovery_is_a_load_error_in_the_summary() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = Harness::start(dir.path()).await;
+            let summary = h.next("lid/checkSummary").await;
+            assert_eq!(summary["params"]["status"], "loadError", "{summary}");
+            assert_eq!(summary["params"]["errors"], 1, "{summary}");
+        }
+
+        #[tokio::test]
+        async fn a_command_whose_reload_panics_answers_with_a_warning_and_notifies() {
+            let dir = tempfile::tempdir().unwrap();
+            let arrows = dir.path().join("docs/arrows");
+            std::fs::create_dir_all(&arrows).unwrap();
+            std::fs::write(
+                arrows.join("index.yaml"),
+                "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+            )
+            .unwrap();
+            std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
+            let mut h = Harness::start(dir.path()).await;
+            h.next("lid/checkSummary").await;
+
+            let response = h
+                .call(
+                    Request::build("workspace/executeCommand")
+                        .id(2)
+                        .params(json!({
+                            "command": navigator::COMMANDS[1],
+                            "arguments": [{"segmentId": "auth", "status": "AUDITED"}],
+                        }))
+                        .finish(),
+                )
+                .await
+                .unwrap();
+            // The edit landed: success, with the failed reload as a warning.
+            assert!(response["error"].is_null(), "{response}");
+            assert_eq!(response["result"]["warning"], RELOAD_FAILED_WARNING);
+            let index = std::fs::read_to_string(arrows.join("index.yaml")).unwrap();
+            assert!(index.contains("status: AUDITED"), "{index}");
+            h.next("lid/graphChanged").await;
         }
     }
 

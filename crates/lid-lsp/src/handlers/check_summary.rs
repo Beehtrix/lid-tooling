@@ -122,6 +122,22 @@ pub fn no_project() -> CheckSummaryParams {
     }
 }
 
+/// The summary when loading the repo failed inside the server itself (the
+/// load task panicked), not because of the project's files.
+#[must_use]
+pub fn internal_error() -> CheckSummaryParams {
+    CheckSummaryParams {
+        status: SummaryStatus::LoadError,
+        errors: 1,
+        warnings: 0,
+        infos: 0,
+        message: Some(
+            "lid-lsp failed internally while loading the project; see its log".to_owned(),
+        ),
+        files: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

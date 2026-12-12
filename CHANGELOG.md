@@ -99,6 +99,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   pages again, keeping the `#anchor`, instead of answering 404.
 - The Orca status item no longer shows the previous workspace's check result after switching to another LID
   workspace: it is hidden until the new workspace's `lid-lsp` reports.
+- When loading the project fails inside `lid-lsp` itself, the status bar shows a load error pointing at the log instead
+  of waiting for a first check that never comes, and a Navigator command whose edit was written but whose reload
+  failed answers with a `warning` and still sends `lid/graphChanged`, instead of reporting plain success.
 - With `settings.results` or `settings.base`, `lid-lsp` refreshes `proven-coverage` and `lost-links` when the tests are
   re-run or the base branch moves: it watches the JUnit files `settings.results` names and the git refs, and extracts
   the base revision with `git archive` only when the commit it names has moved, not on every reload.

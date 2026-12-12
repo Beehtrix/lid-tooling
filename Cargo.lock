@@ -846,6 +846,7 @@ name = "lid-lsp"
 version = "0.5.0"
 dependencies = [
  "anyhow",
+ "futures",
  "lid-core",
  "serde",
  "serde_json",
