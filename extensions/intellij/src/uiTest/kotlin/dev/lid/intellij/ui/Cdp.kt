@@ -87,13 +87,22 @@ class Cdp private constructor(private val ws: WebSocket, private val pending: Co
             val list = http.newCall(Request.Builder().url("http://127.0.0.1:$port/json").build()).execute().use {
                 JsonParser.parseString(it.body!!.string()).asJsonArray
             }
-            for (t in list.map { it.asJsonObject }) {
-                if (t.get("type")?.asString != "page") continue
-                val url = t.get("webSocketDebuggerUrl")?.asString ?: continue
-                val cdp = connect(url)
-                val ok = runCatching { cdp.eval(isTarget) == "true" }.getOrDefault(false)
-                if (ok) return cdp
-                cdp.close()
+            val urls = list.map { it.asJsonObject }
+                .filter { it.get("type")?.asString == "page" }
+                .mapNotNull { it.get("webSocketDebuggerUrl")?.asString }
+            return firstAccepted(urls, ::connect) { it.eval(isTarget) == "true" }
+        }
+
+        /**
+         * The first of [urls] that [connect] reaches and [accepts] takes. A
+         * target that refuses or times out is skipped, so it cannot hide the
+         * ones after it.
+         */
+        internal fun <T : AutoCloseable> firstAccepted(urls: List<String>, connect: (String) -> T, accepts: (T) -> Boolean): T? {
+            for (url in urls) {
+                val target = runCatching { connect(url) }.getOrNull() ?: continue
+                if (runCatching { accepts(target) }.getOrDefault(false)) return target
+                target.close()
             }
             return null
         }
