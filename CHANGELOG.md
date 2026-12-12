@@ -84,6 +84,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Fixed
 
+- `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
+  the wrong repository.
 - In a `schema_version: 1` project, `lidc impact` and `lid_impact` map a design doc under `docs/llds/` or a specs file
   without the `-specs` suffix to the segment whose arrow doc lists it under `### LLD` or `### EARS`, instead of
   reporting it unmapped.

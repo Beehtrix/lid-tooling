@@ -103,6 +103,12 @@ fn settings_results_do_not_follow_a_symlink_out() {
 
 fn git(dir: &Path, args: &[&str]) -> bool {
     std::process::Command::new("git")
+        // Ignore a repository named by the environment (git sets GIT_DIR in hooks and `rebase --exec`).
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .arg("-C")
         .arg(dir)
         .args([

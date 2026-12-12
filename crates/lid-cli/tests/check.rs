@@ -972,6 +972,12 @@ fn have_git() -> bool {
 /// Run git in `dir`, isolated from the developer's git config.
 fn git(dir: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
+        // Ignore a repository named by the environment (git sets GIT_DIR in hooks and `rebase --exec`).
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .arg("-C")
         .arg(dir)
         .args([
@@ -1043,6 +1049,12 @@ fn base_reports_specs_downgraded_or_deleted_with_their_last_citation() {
     assert_eq!(v["findings"].as_array().unwrap().len(), 0, "{v}");
 
     let status_before = std::process::Command::new("git")
+        // Ignore a repository named by the environment (git sets GIT_DIR in hooks and `rebase --exec`).
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .arg("-C")
         .arg(dir.path())
         .args(["status", "--porcelain"])
@@ -1086,6 +1098,12 @@ fn base_reports_specs_downgraded_or_deleted_with_their_last_citation() {
 
     // The repository, index and worktree are untouched.
     let status_after = std::process::Command::new("git")
+        // Ignore a repository named by the environment (git sets GIT_DIR in hooks and `rebase --exec`).
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
         .arg("-C")
         .arg(dir.path())
         .args(["status", "--porcelain"])

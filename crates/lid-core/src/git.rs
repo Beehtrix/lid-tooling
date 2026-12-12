@@ -39,8 +39,23 @@ pub enum GitError {
     },
 }
 
+/// Variables that point git at a repository other than the one `-C` finds.
+/// Git exports some of them to hooks (`GIT_DIR` in a pre-push hook), so
+/// `lidc check --base` run from a hook would otherwise read the wrong repo.
+const REPO_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+];
+
 fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
+    for var in REPO_ENV {
+        cmd.env_remove(var);
+    }
     cmd.arg("-C").arg(dir);
     cmd
 }
@@ -217,9 +232,9 @@ mod tests {
     }
 
     fn run(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
+        // `git` clears the hook's GIT_DIR, so a test run from a hook cannot
+        // touch the repository being pushed.
+        let out = git(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             // A throwaway fixture repo: ignore the developer's git config.
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -232,6 +247,21 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn git_ignores_a_repository_named_by_the_environment() {
+        // In a git hook GIT_DIR names the hook's repository; the commands
+        // must find the repository from their own directory instead.
+        let cmd = git(Path::new("."));
+        let cleared: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for var in REPO_ENV {
+            assert!(cleared.iter().any(|k| k == var), "{var} not cleared");
+        }
     }
 
     #[test]
