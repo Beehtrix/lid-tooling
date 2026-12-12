@@ -15,6 +15,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   and `index.yaml` with no check at all; every scaffold write is now checked and a dangling symlink is refused.
   If you ran 0.5.0 against an untrusted checkout, look for unexpected `AGENTS.md`, `index.yaml` or `overview.md`
   files outside your projects, and rotate secrets kept in in-project hidden files such as `.env`.
+- LID discovery could load Markdown from outside the project. A schema-1 arrow-doc reference such as
+  `../other/x.md` passed a lexical containment check, and every directory walk followed symlinks, so
+  `lid_search`, `lid_list_specs` and `lid_get_segment` returned spec lines of files `lid_read_file` refuses.
+  A file or directory is now loaded only when its resolved path is inside the project and not hidden.
 
 ### Added
 

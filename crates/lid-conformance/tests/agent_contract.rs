@@ -1025,6 +1025,53 @@ fn mcp_add_spec_rejects_id_owned_by_a_longer_prefix() {
 
 // @spec MCP-034
 #[test]
+fn mcp_tools_return_no_spec_text_from_outside_the_project() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("proj");
+    write(
+        parent.path(),
+        "other/secret.md",
+        "- [x] **SEC-001**: TOP-SECRET line\n",
+    );
+    write(
+        &root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+    );
+    write(
+        &root,
+        "docs/arrows/auth.md",
+        "# auth\n\n## References\n\n### EARS\n- docs/specs/auth-specs.md\n- ../other/secret.md\n",
+    );
+    write(
+        &root,
+        "docs/specs/auth-specs.md",
+        "- [x] **AUTH-001**: The system shall log in.\n",
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        parent.path().join("other/secret.md"),
+        root.join("docs/specs/linked.md"),
+    )
+    .unwrap();
+    let mut m = Mcp::start();
+    for (tool, args) in [
+        (
+            "lid_search",
+            json!({"project_root": root, "query": "top-secret"}),
+        ),
+        (
+            "lid_list_specs",
+            json!({"project_root": root, "include_text": true}),
+        ),
+    ] {
+        let r = m.call(tool, &args);
+        assert!(!r.text.contains("TOP-SECRET"), "{tool}: {}", r.text);
+    }
+}
+
+// @spec MCP-034
+#[test]
 fn mcp_file_tools_refuse_hidden_files() {
     let dir = tempfile::tempdir().unwrap();
     adversarial(dir.path());

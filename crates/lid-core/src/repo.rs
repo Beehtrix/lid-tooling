@@ -121,6 +121,7 @@ impl LidRepo {
         }
 
         let arrow_docs = load_md_tree(
+            &root,
             &root.join("docs").join("arrows"),
             ".md",
             parse::markdown::load_arrow_doc,
@@ -143,11 +144,13 @@ impl LidRepo {
             }
             _ => (
                 load_md_tree(
+                    &root,
                     &root.join("docs").join("intent"),
                     "-specs.md",
                     parse::markdown::load_spec_file,
                 )?,
                 load_md_tree(
+                    &root,
                     &root.join("docs").join("intent"),
                     "-design.md",
                     parse::markdown::load_lld,
@@ -161,7 +164,7 @@ impl LidRepo {
         );
         let decision_docs = collect_decision_docs(&root)?;
         let hld_path = root.join("docs").join("high-level-design.md");
-        let root_hld = if hld_path.is_file() {
+        let root_hld = if hld_path.is_file() && inside_root(&root, &hld_path) {
             Some(parse::markdown::load_lld(&hld_path)?)
         } else {
             None
@@ -226,7 +229,7 @@ fn flat_paths<'a>(
 ) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     if dir.is_dir() {
-        collect_md_paths(dir, ".md", &mut paths)?;
+        collect_md_paths(root, dir, ".md", &mut paths)?;
     }
     for raw in refs {
         let Some(rel) = parse::markdown::arrow_ref_path(raw) else {
@@ -234,7 +237,7 @@ fn flat_paths<'a>(
         };
         let p = root.join(rel);
         if p.is_file()
-            && p.starts_with(root)
+            && inside_root(root, &p)
             && p.extension().and_then(|e| e.to_str()) == Some("md")
             && !is_non_artifact_filename(&p)
         {
@@ -253,7 +256,7 @@ where
     paths.iter().map(|p| load(p)).collect()
 }
 
-fn load_md_tree<T, F>(dir: &Path, suffix: &str, load: F) -> Result<Vec<T>>
+fn load_md_tree<T, F>(root: &Path, dir: &Path, suffix: &str, load: F) -> Result<Vec<T>>
 where
     F: Fn(&Path) -> Result<T>,
 {
@@ -261,7 +264,7 @@ where
         return Ok(Vec::new());
     }
     let mut paths: Vec<PathBuf> = Vec::new();
-    collect_md_paths(dir, suffix, &mut paths)?;
+    collect_md_paths(root, dir, suffix, &mut paths)?;
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
@@ -270,7 +273,19 @@ where
     Ok(out)
 }
 
-fn collect_md_paths(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<()> {
+/// Whether `path` resolves inside `root` (which is canonical) and not to a
+/// hidden file. Lexical containment is not enough: a `..` reference or a
+/// symlink can lead out of the project, or to an in-project `.env`.
+fn inside_root(root: &Path, path: &Path) -> bool {
+    fs::canonicalize(path).is_ok_and(|real| {
+        real.strip_prefix(root).is_ok_and(|rel| {
+            !rel.components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        })
+    })
+}
+
+fn collect_md_paths(root: &Path, dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|source| LidError::Io {
         path: dir.to_path_buf(),
         source,
@@ -280,8 +295,11 @@ fn collect_md_paths(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<
             source,
         })?;
         let path = entry.path();
+        if !inside_root(root, &path) {
+            continue;
+        }
         if path.is_dir() {
-            collect_md_paths(&path, suffix, out)?;
+            collect_md_paths(root, &path, suffix, out)?;
         } else if path.is_file()
             && path.extension().and_then(|e| e.to_str()) == Some("md")
             && !is_non_artifact_filename(&path)
@@ -308,13 +326,13 @@ fn collect_decision_docs(root: &Path) -> Result<Vec<DecisionDoc>> {
     // Project-level: docs/decisions/*.md
     let project_dir = root.join("docs").join("decisions");
     if project_dir.is_dir() {
-        collect_flat_decision_docs(&project_dir, &DecisionScope::Project, &mut docs)?;
+        collect_flat_decision_docs(root, &project_dir, &DecisionScope::Project, &mut docs)?;
     }
 
     // Per-node: walk docs/intent/ looking for `decisions/` subdirectories
     let intent_dir = root.join("docs").join("intent");
     if intent_dir.is_dir() {
-        collect_node_decision_docs(&intent_dir, &mut docs)?;
+        collect_node_decision_docs(root, &intent_dir, &mut docs)?;
     }
 
     docs.sort_by(|a, b| a.path.cmp(&b.path));
@@ -323,6 +341,7 @@ fn collect_decision_docs(root: &Path) -> Result<Vec<DecisionDoc>> {
 
 /// Load all `.md` files in `dir` with the given scope (flat, non-recursive).
 fn collect_flat_decision_docs(
+    root: &Path,
     dir: &Path,
     scope: &DecisionScope,
     out: &mut Vec<DecisionDoc>,
@@ -337,6 +356,7 @@ fn collect_flat_decision_docs(
         })?;
         let path = entry.path();
         if path.is_file()
+            && inside_root(root, &path)
             && path.extension().and_then(|e| e.to_str()) == Some("md")
             && !is_non_artifact_filename(&path)
         {
@@ -349,7 +369,7 @@ fn collect_flat_decision_docs(
 /// Recursively walk `dir` (under `docs/intent/`). When a subdirectory named
 /// `"decisions"` is found, load its `.md` files with `DecisionScope::Node`
 /// keyed to the parent folder name. All other subdirectories are recursed into.
-fn collect_node_decision_docs(dir: &Path, out: &mut Vec<DecisionDoc>) -> Result<()> {
+fn collect_node_decision_docs(root: &Path, dir: &Path, out: &mut Vec<DecisionDoc>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|source| LidError::Io {
         path: dir.to_path_buf(),
         source,
@@ -359,7 +379,7 @@ fn collect_node_decision_docs(dir: &Path, out: &mut Vec<DecisionDoc>) -> Result<
             source,
         })?;
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || !inside_root(root, &path) {
             continue;
         }
         if path.file_name().and_then(|n| n.to_str()) == Some("decisions") {
@@ -370,9 +390,9 @@ fn collect_node_decision_docs(dir: &Path, out: &mut Vec<DecisionDoc>) -> Result<
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
                 .to_owned();
-            collect_flat_decision_docs(&path, &DecisionScope::Node { segment }, out)?;
+            collect_flat_decision_docs(root, &path, &DecisionScope::Node { segment }, out)?;
         } else {
-            collect_node_decision_docs(&path, out)?;
+            collect_node_decision_docs(root, &path, out)?;
         }
     }
     Ok(())
@@ -737,6 +757,106 @@ arrows:
             .find(|d| d.path.ends_with("no-title.md"))
             .unwrap();
         assert!(no_title.title.is_empty(), "{:?}", no_title.title);
+    }
+
+    fn loaded_paths(repo: &LidRepo) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = repo.specs.iter().map(|s| s.path.clone()).collect();
+        paths.extend(repo.llds.iter().map(|l| l.path.clone()));
+        paths.extend(repo.decision_docs.iter().map(|d| d.path.clone()));
+        paths.extend(repo.root_hld.iter().map(|h| h.path.clone()));
+        paths
+    }
+
+    fn assert_nothing_from_outside(repo: &LidRepo) {
+        for p in loaded_paths(repo) {
+            let real = fs::canonicalize(&p).unwrap();
+            assert!(
+                real.starts_with(&repo.root),
+                "loaded from outside: {}",
+                p.display()
+            );
+        }
+        let texts: Vec<&str> = repo
+            .specs
+            .iter()
+            .flat_map(|f| &f.specs)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert!(texts.iter().all(|t| !t.contains("TOP-SECRET")), "{texts:?}");
+    }
+
+    #[test]
+    fn a_schema_1_reference_with_dotdot_loads_nothing_outside_the_project() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("proj");
+        fs::create_dir_all(root.join("docs/arrows")).unwrap();
+        fs::create_dir_all(root.join("docs/specs")).unwrap();
+        fs::create_dir_all(parent.path().join("other")).unwrap();
+        fs::write(
+            parent.path().join("other/secret.md"),
+            "- [x] **SEC-001**: TOP-SECRET line\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("docs/arrows/index.yaml"),
+            "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("docs/arrows/auth.md"),
+            "# auth\n\n## References\n\n### EARS\n- docs/specs/auth-specs.md\n- ../other/secret.md\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("docs/specs/auth-specs.md"),
+            "- [x] **AUTH-001**: The system shall log in.\n",
+        )
+        .unwrap();
+        let repo = LidRepo::discover(&root).unwrap();
+        assert_eq!(repo.specs.len(), 1);
+        assert_nothing_from_outside(&repo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_project_are_not_loaded() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(
+            outside.path().join("secret.md"),
+            "# Outside\n\n- [x] **SEC-001**: TOP-SECRET via symlink\n",
+        )
+        .unwrap();
+        let secret = outside.path().join("secret.md");
+        let repo_dir = build_repo_with_decisions();
+        let root = repo_dir.path();
+        symlink(&secret, root.join("docs/intent/auth/linked-specs.md")).unwrap();
+        symlink(&secret, root.join("docs/intent/auth/linked-design.md")).unwrap();
+        symlink(&secret, root.join("docs/decisions/linked.md")).unwrap();
+        symlink(outside.path(), root.join("docs/intent/elsewhere")).unwrap();
+        symlink(&secret, root.join("docs/high-level-design.md")).unwrap();
+        let repo = LidRepo::discover(root).unwrap();
+        assert!(repo.root_hld.is_none());
+        assert_nothing_from_outside(&repo);
+
+        let flat = tempfile::tempdir().unwrap();
+        let froot = flat.path();
+        fs::create_dir_all(froot.join("docs/arrows")).unwrap();
+        fs::create_dir_all(froot.join("docs/specs")).unwrap();
+        fs::write(
+            froot.join("docs/arrows/index.yaml"),
+            "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+        )
+        .unwrap();
+        fs::write(
+            froot.join("docs/arrows/auth.md"),
+            "# auth\n\n## References\n\n### EARS\n- docs/specs/listed.md\n",
+        )
+        .unwrap();
+        symlink(&secret, froot.join("docs/specs/walked.md")).unwrap();
+        symlink(&secret, froot.join("docs/specs/listed.md")).unwrap();
+        let repo = LidRepo::discover(froot).unwrap();
+        assert_nothing_from_outside(&repo);
     }
 
     #[test]
