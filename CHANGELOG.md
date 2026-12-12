@@ -86,6 +86,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 - `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
   the wrong repository.
+- `install.sh` and `install.ps1` download and verify every requested binary before installing any, as documented,
+  instead of one at a time: a failed checksum for `lid-mcp` or `lid-lsp` no longer leaves a new `lidc` beside an old
+  or missing server. `install.sh` without `--mcp` also exits 0 on success instead of 1.
 - The documentation site's page URLs from before the move to MkDocs (`cli.html`, `mcp.html`, …) redirect to the
   pages again, keeping the `#anchor`, instead of answering 404.
 - The Orca status item no longer shows the previous workspace's check result after switching to another LID

@@ -2,10 +2,10 @@ name: Install scripts
 
 on:
   pull_request:
-    paths: [install.sh, install.ps1, scripts/test-install.ps1, .github/workflows/install.yml]
+    paths: [install.sh, install.ps1, scripts/test-install.sh, scripts/test-install.ps1, .github/workflows/install.yml]
   push:
     branches: [main]
-    paths: [install.sh, install.ps1, scripts/test-install.ps1, .github/workflows/install.yml]
+    paths: [install.sh, install.ps1, scripts/test-install.sh, scripts/test-install.ps1, .github/workflows/install.yml]
   workflow_run:
     workflows: [Release]
     types: [completed]
@@ -56,6 +56,8 @@ jobs:
         os: [ubuntu-latest, macos-15]
     steps:
       - uses: actions/checkout@v5
+      - name: Checksum failures leave the install directory alone
+        run: bash scripts/test-install.sh
       - name: Install the latest release
         env:
           GH_TOKEN: ${{ github.token }}

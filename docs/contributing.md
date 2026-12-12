@@ -18,7 +18,7 @@ This page is for people working on lid-tooling itself: how the repository is lai
 | `extensions/test-fixtures` | The sample LID project the end-to-end suites open. |
 | `docs/` | This site. `docs/arrows/` and `docs/intent/` are lid-tooling's own LID project, the agent-contract specs the harness tests; they are excluded from the site. |
 | `formal/lid-lsp` | A TLA+ model of `lid-lsp`'s reload (`LspReload.tla`) and its TLC configurations. |
-| `scripts/` | `hunt.sh` and `mutants-vs-harness.sh` (below); `test-install.ps1`, the offline test of `install.ps1`; `check-jetbrains-token.sh`, the JetBrains token check (below), and its test. |
+| `scripts/` | `hunt.sh` and `mutants-vs-harness.sh` (below); `test-install.sh` and `test-install.ps1`, the offline tests of `install.sh` and `install.ps1`; `check-jetbrains-token.sh`, the JetBrains token check (below), and its test. |
 
 [Architecture](architecture.md) explains how the parts fit together.
 
@@ -188,7 +188,7 @@ flowchart LR
 
 Re-running a release whose version is already published is safe: "already exists" answers from the marketplaces are not treated as failures.
 
-When the release workflow succeeds, **Install scripts** (`.github/workflows/install.yml`) installs the new release with `install.sh` on Linux and macOS and with `install.ps1` under Windows PowerShell 5.1 and PowerShell 7, and checks `lidc --version`. The same workflow runs on any pull request that changes either script. For `install.ps1` it also runs `scripts/test-install.ps1`, which replaces the downloads with local files to check that a mismatched, malformed or missing checksum stops the install and leaves an existing `lidc.exe` in place.
+When the release workflow succeeds, **Install scripts** (`.github/workflows/install.yml`) installs the new release with `install.sh` on Linux and macOS and with `install.ps1` under Windows PowerShell 5.1 and PowerShell 7, and checks `lidc --version`. The same workflow runs on any pull request that changes either script. It also runs `scripts/test-install.sh` and `scripts/test-install.ps1`, which replace the downloads with local files to check that a mismatched, malformed or missing checksum for any requested binary stops the install and leaves the install directory as it was, with an existing `lidc` in place.
 
 ### Release assets
 

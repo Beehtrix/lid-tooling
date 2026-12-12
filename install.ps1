@@ -12,8 +12,9 @@
 #   -Version    Specific version tag (e.g. v0.2.3)
 #
 # Each binary is checked against the .sha256 file published next to it in the
-# release. A missing or mismatched checksum stops the install before anything
-# is copied into the install directory.
+# release. Every requested binary is downloaded and checked before any is
+# installed: a missing or mismatched checksum for any of them stops the install
+# before anything is copied into the install directory.
 
 param(
     [switch]$Mcp,
@@ -57,7 +58,8 @@ if ($userPath -notlike "*$Dir*") {
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
 New-Item -ItemType Directory -Path $Tmp | Out-Null
 
-function Install-Bin {
+# Downloads $Name into $Tmp and checks it; nothing is installed yet.
+function Get-Bin {
     param([string]$Name)
     Write-Host "  -> $Name"
     $asset   = "$Name-$Target.exe"
@@ -76,13 +78,19 @@ function Install-Bin {
     if ($actual -ne $expected) {
         throw "Checksum mismatch for ${asset}: expected $expected, got $actual"
     }
-    Move-Item -Force $exe (Join-Path $Dir "$Name.exe")
 }
 
+$Bins = @("lidc")
+if ($Mcp) { $Bins += "lid-mcp" }
+if ($Lsp) { $Bins += "lid-lsp" }
+
+# All or nothing: every binary is downloaded and verified before any is
+# installed, so a failed check never leaves a new lidc beside an old lid-mcp.
 try {
-    Install-Bin "lidc"
-    if ($Mcp) { Install-Bin "lid-mcp" }
-    if ($Lsp) { Install-Bin "lid-lsp" }
+    foreach ($name in $Bins) { Get-Bin $name }
+    foreach ($name in $Bins) {
+        Move-Item -Force (Join-Path $Tmp "$name-$Target.exe") (Join-Path $Dir "$name.exe")
+    }
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

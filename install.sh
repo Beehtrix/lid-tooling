@@ -13,8 +13,9 @@
 #   --version V  Install a specific version tag (e.g. v0.2.3)
 #
 # Each binary is checked against the .sha256 file published next to it in the
-# release. A missing or mismatched checksum stops the install before anything
-# is copied into the install directory.
+# release. Every requested binary is downloaded and checked before any is
+# installed: a missing or mismatched checksum for any of them stops the install
+# before anything is copied into the install directory.
 
 set -euo pipefail
 
@@ -86,13 +87,18 @@ verify() {
   fi
 }
 
-install_bin() {
+# Download $1 into $TMP and check it; nothing is installed yet.
+fetch_bin() {
   local name="$1"
   local asset="${name}-${TARGET}"
   echo "  → ${name}"
   curl -fsSL "${BASE_URL}/${asset}" -o "${TMP}/${name}"
   curl -fsSL "${BASE_URL}/${asset}.sha256" -o "${TMP}/${name}.sha256"
   verify "${TMP}/${name}" "${TMP}/${name}.sha256" "$asset"
+}
+
+install_bin() {
+  local name="$1"
   chmod +x "${TMP}/${name}"
   if [[ -w "$INSTALL_DIR" ]]; then
     mv "${TMP}/${name}" "${INSTALL_DIR}/${name}"
@@ -101,11 +107,16 @@ install_bin() {
   fi
 }
 
+BINS=(lidc)
+if $INSTALL_MCP; then BINS+=(lid-mcp); fi
+if $INSTALL_LSP; then BINS+=(lid-lsp); fi
+
+# All or nothing: every binary is downloaded and verified before any is
+# installed, so a failed check never leaves a new lidc beside an old lid-mcp.
+for name in "${BINS[@]}"; do fetch_bin "$name"; done
 mkdir -p "$INSTALL_DIR"
-install_bin "lidc"
-$INSTALL_MCP && install_bin "lid-mcp"
-$INSTALL_LSP && install_bin "lid-lsp"
+for name in "${BINS[@]}"; do install_bin "$name"; done
 
 echo ""
 echo "Done!  Try:  lidc --version"
-$INSTALL_MCP && echo "         and:  lid-mcp --help"
+if $INSTALL_MCP; then echo "         and:  lid-mcp --help"; fi
