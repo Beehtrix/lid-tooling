@@ -72,6 +72,14 @@ jobs:
         continue-on-error: ${{ runner.os == 'Windows' }}
         run: cargo test --workspace
 
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Release credential check accepts only the expected answers
+        run: bash scripts/test-check-jetbrains-token.sh
+
   orca-plugin:
     name: Orca plugin
     runs-on: ubuntu-latest

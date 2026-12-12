@@ -18,7 +18,7 @@ This page is for people working on lid-tooling itself: how the repository is lai
 | `extensions/test-fixtures` | The sample LID project the end-to-end suites open. |
 | `docs/` | This site. `docs/arrows/` and `docs/intent/` are lid-tooling's own LID project, the agent-contract specs the harness tests; they are excluded from the site. |
 | `formal/lid-lsp` | A TLA+ model of `lid-lsp`'s reload (`LspReload.tla`) and its TLC configurations. |
-| `scripts/` | `hunt.sh` and `mutants-vs-harness.sh` (below), and `test-install.ps1`, the offline test of `install.ps1`. |
+| `scripts/` | `hunt.sh` and `mutants-vs-harness.sh` (below); `test-install.ps1`, the offline test of `install.ps1`; `check-jetbrains-token.sh`, the JetBrains token check (below), and its test. |
 
 [Architecture](architecture.md) explains how the parts fit together.
 
@@ -252,7 +252,7 @@ The **Check release credentials** workflow (`.github/workflows/release-credentia
 |---|---|
 | `VSCE_PAT` | `vsce verify-pat lid-tools` succeeds. |
 | `OVSX_PAT` | The token can publish as `lid-tools`. Passes with a warning when the secret is unset. |
-| `JETBRAINS_MARKETPLACE_TOKEN` | The upload endpoint accepts the token (a 401 or 403 fails). |
+| `JETBRAINS_MARKETPLACE_TOKEN` | The upload endpoint accepts the token: a request without a plugin file is refused for the missing file (400, 415 or 422). A 401 or 403, any other status, or no answer fails (`scripts/check-jetbrains-token.sh`). |
 | `CERTIFICATE_CHAIN` / `PRIVATE_KEY` / `PRIVATE_KEY_PASSWORD` | The certificate has not expired (with a warning within 30 days of expiry) and the key matches it. |
 | `HOMEBREW_TAP_DEPLOY_KEY` | The key can clone the tap and `git push --dry-run` to it. |
 
