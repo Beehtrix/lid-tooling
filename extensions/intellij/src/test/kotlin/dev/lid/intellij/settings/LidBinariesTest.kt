@@ -3,6 +3,7 @@ package dev.lid.intellij.settings
 import dev.lid.intellij.actions.InitProjectAction
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -50,6 +51,20 @@ class LidBinariesTest {
         val lidc = executable("lidc")
         assertEquals(lidc.path, LidBinaries.resolveLidc(server.path))
         assertEquals("lidc", LidBinaries.resolveLidc(""))
+    }
+
+    @Test
+    fun `a bare server command name means lidc on PATH, not in the working directory`() {
+        // A bare name has no directory: an executable lidc in the working directory is not its sibling.
+        val inCwd = File("lidc").absoluteFile
+        assumeFalse(inCwd.exists(), "$inCwd already exists")
+        try {
+            inCwd.writeText("#!/bin/sh\nexit 0\n")
+            inCwd.setExecutable(true)
+            assertEquals("lidc", LidBinaries.resolveLidc("lid-lsp"))
+        } finally {
+            inCwd.delete()
+        }
     }
 
     @Test

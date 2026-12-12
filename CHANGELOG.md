@@ -111,6 +111,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 - IntelliJ: closing the LID Navigator while it was syncing with the server could leave a keep-alive lease on it, so
   LSP4IJ never stopped the idle server until the project closed. A Navigator request whose answer could not be
   built now gets an error instead of no answer.
+- IntelliJ: with `lid.serverPath` set to a bare command name (`lid-lsp`), **Initialize LID Project** runs `lidc` from
+  `PATH`, instead of an executable `lidc` in the IDE's working directory.
 
 ## [0.5.0]
 

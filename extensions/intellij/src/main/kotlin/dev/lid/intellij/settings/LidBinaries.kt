@@ -8,7 +8,7 @@ import java.io.File
  *
  * lid-lsp: the `lid.serverPath` setting, else the binary bundled in the
  * plugin's `server/` folder, else `lid-lsp` on PATH. lidc is not bundled:
- * it is taken from beside a configured lid-lsp, else from PATH.
+ * it is taken from beside a configured lid-lsp path, else from PATH.
  */
 object LidBinaries {
     fun lidLsp(): String = resolveServer(LidSettings.getInstance().serverPath, bundledServer())
@@ -22,10 +22,16 @@ object LidBinaries {
     }
 
     internal fun resolveLidc(configuredServer: String): String {
-        if (configuredServer.isNotBlank()) {
+        // A bare command name (`lid-lsp`) is looked up on PATH, so lidc is too:
+        // its "directory" would be the IDE's working directory.
+        val dir = configuredServer.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.parentFile != null }
+            ?.absoluteFile?.parentFile
+        if (dir != null) {
             val name = if (isWindows()) "lidc.exe" else "lidc"
-            val sibling = File(configuredServer).absoluteFile.parentFile?.resolve(name)
-            if (sibling != null && sibling.canExecute()) return sibling.path
+            val sibling = dir.resolve(name)
+            if (sibling.canExecute()) return sibling.path
         }
         return "lidc"
     }

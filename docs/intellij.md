@@ -56,7 +56,7 @@ Host difference: the Navigator redraws when the server reloads, and IntelliJ pas
 |--------|-------|--------------|
 | **Initialize LID Project** | **Tools** menu | Runs `lidc init` in the project's base directory |
 
-**Initialize LID Project** runs [`lidc init`](cli.md), so it needs `lidc`: beside the `lid-lsp` set in `lid.serverPath`, else on `PATH`. It creates the segment `core` with its `index.yaml` entry, arrow doc and intent files, plus `AGENTS.md` and `CLAUDE.md`. If `lidc` is missing, the notification says how to fix it.
+**Initialize LID Project** runs [`lidc init`](cli.md), so it needs `lidc`: beside the `lid-lsp` set in `lid.serverPath` when that is a path, else on `PATH` (as it is when `lid.serverPath` is a bare command name such as `lid-lsp`). It creates the segment `core` with its `index.yaml` entry, arrow doc and intent files, plus `AGENTS.md` and `CLAUDE.md`. If `lidc` is missing, the notification says how to fix it.
 
 ## Settings
 
