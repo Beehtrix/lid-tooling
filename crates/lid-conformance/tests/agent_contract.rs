@@ -1287,6 +1287,24 @@ fn every_surface_follows_the_project_settings() {
     ]);
     assert!(out.status.success(), "{out:?}");
     write(root, "src/new.rs", "// @spec TASK-902\n");
+    // An implemented spec that nothing cites: a `coverage` finding, new
+    // since the baseline, that only `settings.checks` leaves out.
+    let (specs, text) = snapshot(root)
+        .into_iter()
+        .find(|(p, _)| p.ends_with("-specs.md"))
+        .unwrap();
+    fs::write(&specs, text.replacen("- [ ] **", "- [x] **", 1)).unwrap();
+    let only_coverage = cli::run(&[
+        "--root",
+        root.to_str().unwrap(),
+        "check",
+        "--only",
+        "coverage",
+    ]);
+    assert!(
+        String::from_utf8_lossy(&only_coverage.stdout).contains("coverage"),
+        "the fixture must have a finding settings.checks filters out: {only_coverage:?}"
+    );
 
     let expected = lid_conformance::norm::bag([(
         "reverse-orphan".to_owned(),
