@@ -113,6 +113,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   built now gets an error instead of no answer.
 - IntelliJ: with `lid.serverPath` set to a bare command name (`lid-lsp`), **Initialize LID Project** runs `lidc` from
   `PATH`, instead of an executable `lidc` in the IDE's working directory.
+- IntelliJ: changing `lid.serverPath` restarts the server even when no file is open, instead of leaving the project
+  without one until a file was opened. **Initialize LID Project** starts the
+  server and shows the status bar widget, which before needed the project to be reopened.
 
 ## [0.5.0]
 

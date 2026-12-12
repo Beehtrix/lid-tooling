@@ -56,7 +56,7 @@ Host difference: the Navigator redraws when the server reloads, and IntelliJ pas
 |--------|-------|--------------|
 | **Initialize LID Project** | **Tools** menu | Runs `lidc init` in the project's base directory |
 
-**Initialize LID Project** runs [`lidc init`](cli.md), so it needs `lidc`: beside the `lid-lsp` set in `lid.serverPath` when that is a path, else on `PATH` (as it is when `lid.serverPath` is a bare command name such as `lid-lsp`). It creates the segment `core` with its `index.yaml` entry, arrow doc and intent files, plus `AGENTS.md` and `CLAUDE.md`. If `lidc` is missing, the notification says how to fix it.
+**Initialize LID Project** runs [`lidc init`](cli.md), so it needs `lidc`: beside the `lid-lsp` set in `lid.serverPath` when that is a path, else on `PATH` (as it is when `lid.serverPath` is a bare command name such as `lid-lsp`). It creates the segment `core` with its `index.yaml` entry, arrow doc and intent files, plus `AGENTS.md` and `CLAUDE.md`, then starts the language server and shows the status bar widget, without reopening the project. If `lidc` is missing, the notification says how to fix it.
 
 ## Settings
 
@@ -64,7 +64,7 @@ Open **Settings → Tools → LID**.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| Language server path (`lid.serverPath`) | empty | Path to a `lid-lsp` binary. Changing it restarts the server. **Initialize LID Project** uses the `lidc` in the same directory. |
+| Language server path (`lid.serverPath`) | empty | Path to a `lid-lsp` binary. Changing it restarts the server in every open LID project, whether or not a file is open. **Initialize LID Project** uses the `lidc` in the same directory. |
 
 The plugin looks for `lid-lsp` in this order:
 

@@ -4,6 +4,8 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
@@ -11,7 +13,10 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetsManager
 import dev.lid.intellij.settings.LidBinaries
+import dev.lid.intellij.status.LidStatusWidgetFactory
+import dev.lid.intellij.status.startLidServer
 import java.io.File
 import java.io.IOException
 
@@ -45,6 +50,14 @@ class InitProjectAction : AnAction() {
                 }
                 val vfsRoot = LocalFileSystem.getInstance().refreshAndFindFileByPath(root)
                 if (vfsRoot != null) VfsUtil.markDirtyAndRefresh(true, true, true, vfsRoot)
+                if (result is InitResult.Ok) {
+                    // The project is a LID project now: start its server and show the status
+                    // bar widget, which project open would otherwise be the first to do.
+                    startLidServer(project)
+                    ApplicationManager.getApplication().invokeLater({
+                        project.service<StatusBarWidgetsManager>().updateWidget(LidStatusWidgetFactory::class.java)
+                    }, project.disposed)
+                }
             }
         })
     }

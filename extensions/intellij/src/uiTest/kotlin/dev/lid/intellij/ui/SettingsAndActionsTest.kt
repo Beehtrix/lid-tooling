@@ -74,27 +74,31 @@ class SettingsAndActionsTest {
             setExecutable(true)
         }
 
+        // With no file open, LSP4IJ would start a server only for the first mapped file:
+        // applying the setting must start the new one itself.
+        Ide.closeAllEditors()
         applyServerPath(wrapper.path)
-        // Opening a LID file makes sure a server is wanted for this project.
+        waitUntil("the configured lid-lsp to be started with no file open", Duration.ofSeconds(60)) { marker.exists() }
         Ide.open("src/Auth.java")
-        waitUntil("the configured lid-lsp to be started", Duration.ofSeconds(60)) { marker.exists() }
         // And it is a working server: diagnostics still arrive.
         waitFor("error from the restarted server", Duration.ofSeconds(60)) {
             Ide.highlights("src/Auth.java").firstOrNull { it.severity == "ERROR" && it.text.contains("AUTH-998") }
         }
     }
 
+    private fun initialize() = Ide.run(
+        """
+        var am = com.intellij.openapi.actionSystem.ActionManager.getInstance();
+        var frame = com.intellij.openapi.wm.WindowManager.getInstance().getFrame(project);
+        am.tryToExecute(am.getAction('lid.initProject'), null, frame.getRootPane(), 'MainMenu', true);
+        """.trimIndent(),
+    )
+
     @Test
     @Order(3)
     fun initializeReportsLidcFailure() {
         // The fixture already has docs/arrows/index.yaml, so lidc init refuses.
-        Ide.run(
-            """
-            var am = com.intellij.openapi.actionSystem.ActionManager.getInstance();
-            var frame = com.intellij.openapi.wm.WindowManager.getInstance().getFrame(project);
-            am.tryToExecute(am.getAction('lid.initProject'), null, frame.getRootPane(), 'MainMenu', true);
-            """.trimIndent(),
-        )
+        initialize()
         val message = waitFor("an error notification from Initialize LID Project", Duration.ofSeconds(30)) {
             js(
                 """
@@ -111,5 +115,60 @@ class SettingsAndActionsTest {
             ).takeIf { it.isNotBlank() }
         }
         assertTrue(message.contains("already exists"), "lidc's own message is shown: $message")
+    }
+
+    // LSP4IJ's manager, from the plugin's class loader.
+    private val lsp4ij = """
+        $plugin
+        var LSM = pluginClass('com.redhat.devtools.lsp4ij.LanguageServerManager')
+            .getMethod('getInstance', [com.intellij.openapi.project.Project]).invoke(null, [project]);
+    """.trimIndent()
+
+    private fun serverStatus() = js("$lsp4ij\nString(LSM.getServerStatus('dev.lid.lsp'));", edt = false)
+
+    private fun statusWidgetShown() = js(
+        "var w = com.intellij.openapi.wm.WindowManager.getInstance().getStatusBar(project).getWidget('dev.lid.checkSummary'); String(w != null);",
+    ) == "true"
+
+    /** Files under docs/, and AGENTS.md and CLAUDE.md, which lidc init writes. */
+    private fun scaffoldable(): Set<File> =
+        File(Ide.projectDir, "docs").walk().toSet() +
+            listOf("AGENTS.md", "CLAUDE.md").map { File(Ide.projectDir, it) }.filter { it.exists() }
+
+    @Test
+    @Order(4)
+    fun initializeStartsTheServerAndShowsTheStatusBar() {
+        val index = File(Ide.projectDir, "docs/arrows/index.yaml")
+        val saved = File(Ide.projectDir, "docs/arrows/index.yaml.saved")
+        Ide.closeAllEditors()
+        check(index.renameTo(saved)) { "could not move $index aside" }
+        val before = scaffoldable()
+        try {
+            // The project is not a LID project now: no server, no widget.
+            Ide.run(
+                """
+                $lsp4ij
+                var stop = pluginClass('com.redhat.devtools.lsp4ij.LanguageServerManager${'$'}StopOptions')
+                    .getDeclaredConstructor().newInstance();
+                stop.setWillDisable(false);
+                LSM.stop('dev.lid.lsp', stop);
+                project.getService(com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetsManager)
+                    .updateWidget(pluginClass('dev.lid.intellij.status.LidStatusWidgetFactory'));
+                """.trimIndent(),
+            )
+            waitUntil("no server and no status bar widget") { serverStatus() == "stopped" && !statusWidgetShown() }
+
+            initialize()
+            waitUntil("lidc init to write index.yaml") { index.exists() }
+            // No file is open, so only the action can have started it.
+            waitUntil("the server started", Duration.ofSeconds(60)) { serverStatus() == "started" }
+            waitUntil("the status bar widget shown") { statusWidgetShown() }
+        } finally {
+            // Put the fixture back for the suites after this one.
+            (scaffoldable() - before).sortedByDescending { it.path.length }.forEach { it.delete() }
+            index.delete()
+            saved.renameTo(index)
+            Ide.writeSafe("com.intellij.openapi.vfs.VirtualFileManager.getInstance().syncRefresh();")
+        }
     }
 }

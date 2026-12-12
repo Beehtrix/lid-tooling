@@ -7,6 +7,8 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.util.ui.FormBuilder
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import dev.lid.intellij.LidLanguageServerFactory
+import dev.lid.intellij.isLidProject
+import dev.lid.intellij.status.startLidServer
 import javax.swing.JComponent
 
 /** Settings → Tools → LID. */
@@ -35,11 +37,17 @@ class LidConfigurable : Configurable {
 
     override fun apply() {
         LidSettings.getInstance().serverPath = field?.text.orEmpty()
-        // Restart the server everywhere so the new binary takes effect.
+        // Restart the server in every LID project, open file or not, so the new binary takes effect.
         for (project in ProjectManager.getInstance().openProjects) {
-            val manager = LanguageServerManager.getInstance(project)
-            manager.stop(LidLanguageServerFactory.SERVER_ID)
-            manager.start(LidLanguageServerFactory.SERVER_ID)
+            if (isLidProject(project)) {
+                startLidServer(project, restart = true)
+            } else {
+                // Stop without disabling (stop's default), in case it ran before the project stopped being one.
+                LanguageServerManager.getInstance(project).stop(
+                    LidLanguageServerFactory.SERVER_ID,
+                    LanguageServerManager.StopOptions().setWillDisable(false),
+                )
+            }
         }
     }
 
