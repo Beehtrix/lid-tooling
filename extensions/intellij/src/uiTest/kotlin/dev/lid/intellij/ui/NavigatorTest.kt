@@ -239,4 +239,79 @@ class NavigatorTest {
             page.eval("getComputedStyle(document.querySelector('#ctxmenu')).display") != "none"
         }
     }
+
+    // ── Server lifecycle ─────────────────────────────────────────────────────
+
+    /** LSP4IJ's manager and the LID server's definition, from the plugin's class loader. */
+    private val lsp4ij = """
+        var pluginLoader = com.intellij.ide.plugins.PluginManagerCore
+            .getPlugin(com.intellij.openapi.extensions.PluginId.getId('dev.lid')).getPluginClassLoader();
+        function pluginClass(name) { return java.lang.Class.forName(name, true, pluginLoader); }
+        var LSM = pluginClass('com.redhat.devtools.lsp4ij.LanguageServerManager')
+            .getMethod('getInstance', [com.intellij.openapi.project.Project]).invoke(null, [project]);
+        var definition = pluginClass('com.redhat.devtools.lsp4ij.LanguageServersRegistry')
+            .getMethod('getInstance', []).invoke(null, []).getServerDefinition('$SERVER_ID');
+    """.trimIndent()
+
+    private fun serverStatus() = Ide.js("$lsp4ij\nString(LSM.getServerStatus('$SERVER_ID'));", edt = false)
+
+    /** The page's notice in place of the graph, or "" when it shows none. */
+    private fun notice() = page.eval(
+        "(function(){ var e = document.getElementById('empty'); return e && e.style.display !== 'none' ? e.textContent : ''; })()",
+    )
+
+    @Test
+    @Order(13)
+    fun theOpenPageKeepsTheServerRunningWithNoEditorOpen() {
+        Ide.closeAllEditors()
+        val timeout = Ide.js("$lsp4ij\nString(definition.getLastDocumentDisconnectedTimeout());", edt = false).toLong()
+        // LSP4IJ stops a server this long after its last document closes, unless something holds a lease.
+        Thread.sleep((timeout + 5) * 1000)
+        assertEquals("started", serverStatus())
+        assertTrue(nodeIds().isNotEmpty(), "the graph is still shown")
+    }
+
+    @Test
+    @Order(14)
+    fun aServerTheUserStoppedIsNotStartedAgain() {
+        // Stopping it from the Language Servers view disables it for the project.
+        Ide.run(
+            """
+            $lsp4ij
+            var options = pluginClass('com.redhat.devtools.lsp4ij.LanguageServerManager${'$'}StopOptions')
+                .getDeclaredConstructor().newInstance();
+            options.setWillDisable(true);
+            LSM.stop('$SERVER_ID', options);
+            """.trimIndent(),
+            edt = false,
+        )
+        waitUntil("the page says the server is disabled") { notice() == SERVER_DISABLED }
+        // Neither the page nor the panel's status sync starts it again.
+        Thread.sleep(3000)
+        assertEquals("stopped", serverStatus())
+        assertEquals(SERVER_DISABLED, notice())
+    }
+
+    @Test
+    @Order(15)
+    fun aRequestFromThePageStartsAnEnabledServerThatIsDown() {
+        // Enable it again without starting it: the server is down, and nothing else wants it.
+        Ide.run("$lsp4ij\ndefinition.setEnabled(true, project);", edt = false)
+        assertEquals("stopped", serverStatus())
+        // A request from the page (adding a segment) starts it, runs, and the graph comes back.
+        clickCss("#btn-add-seg")
+        typeInto("#seg-id-input", "ledger")
+        clickCss("#btn-seg-submit")
+        waitUntil("ledger in index.yaml", Duration.ofSeconds(60)) {
+            Regex("""\n {2}ledger:\n""").containsMatchIn(read("docs/arrows/index.yaml"))
+        }
+        assertEquals("started", serverStatus())
+        waitUntil("graph shown again with ledger") { "ledger" in nodeIds() && notice() == "" }
+    }
+
+    private companion object {
+        const val SERVER_ID = "dev.lid.lsp"
+        const val SERVER_DISABLED =
+            "The LID language server is disabled. Enable it in the Language Servers tool window, or in Settings → Languages & Frameworks → Language Servers."
+    }
 }

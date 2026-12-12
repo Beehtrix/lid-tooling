@@ -18,7 +18,6 @@ import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry
 import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.server.LanguageServerException
-import com.redhat.devtools.lsp4ij.server.Lease
 import dev.lid.intellij.LidLanguageServerFactory
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import java.awt.BorderLayout
@@ -66,9 +65,8 @@ class LidNavigatorPanel(private val project: Project) : JPanel(BorderLayout()), 
     /** Page requests sent to the server and not answered yet, by page request id. */
     private val inFlight = ConcurrentHashMap<Long, CompletableFuture<*>>()
 
-    /** Keeps the started server alive while the page is open; see the class comment. */
-    private var lease: Lease<LanguageServerItem>? = null
-    private var leasedServer: Any? = null
+    /** Keeps the started server alive while the page is open; see the class comment. Closed on dispose. */
+    private val lease = LeaseSlot<LanguageServerItem>(acquire = { it.keepAlive() }, identity = { it.server })
 
     init {
         if (!JBCefApp.isSupported()) {
@@ -171,16 +169,8 @@ class LidNavigatorPanel(private val project: Project) : JPanel(BorderLayout()), 
     }
 
     /** Hold one keep-alive lease, on [item] (the started server) or on nothing. */
-    @Synchronized
     private fun holdLease(item: LanguageServerItem?) {
-        if (item != null && item.server === leasedServer) return
-        lease?.let { Disposer.dispose(it) }
-        lease = null
-        leasedServer = null
-        if (item != null && !project.isDisposed) {
-            lease = item.keepAlive()
-            leasedServer = item.server
-        }
+        lease.hold(item?.takeUnless { project.isDisposed })
     }
 
     private fun forward(msg: PageMessage.Lsp) {
@@ -218,10 +208,15 @@ class LidNavigatorPanel(private val project: Project) : JPanel(BorderLayout()), 
                 .whenComplete { result, error ->
                     // A sent request the server's stop already answered.
                     if (sent.get() && inFlight.remove(msg.id) == null) return@whenComplete
-                    post(
+                    // Outside pooled()'s catch: answer the page even if building the answer throws.
+                    val answer = try {
                         if (error == null) NavigatorBridge.lspResult(msg.id, result)
-                        else NavigatorBridge.lspError(msg.id, errorMessage(error)),
-                    )
+                        else NavigatorBridge.lspError(msg.id, errorMessage(error))
+                    } catch (e: RuntimeException) {
+                        LOG.warn("LID Navigator: could not answer ${msg.method}", e)
+                        NavigatorBridge.lspError(msg.id, errorMessage(e))
+                    }
+                    post(answer)
                 }
         }
     }
@@ -288,7 +283,7 @@ class LidNavigatorPanel(private val project: Project) : JPanel(BorderLayout()), 
     override fun dispose() {
         pageReady = false
         inFlight.clear()
-        holdLease(null)
+        lease.close()
         browser = null
     }
 

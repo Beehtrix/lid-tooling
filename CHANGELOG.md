@@ -108,6 +108,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   comment counts whether or not it starts with `*`. Editor highlighting follows the same rule.
 - IntelliJ: **Initialize LID Project** shows `lidc`'s output as text. A project path with `<` or `&` in it lost part
   of the message to HTML, and the output's line breaks collapsed.
+- IntelliJ: closing the LID Navigator while it was syncing with the server could leave a keep-alive lease on it, so
+  LSP4IJ never stopped the idle server until the project closed. A Navigator request whose answer could not be
+  built now gets an error instead of no answer.
 
 ## [0.5.0]
 
