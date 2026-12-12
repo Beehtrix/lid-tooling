@@ -74,7 +74,7 @@ The plugin looks for `lid-lsp` in this order:
 
 ## When the server reloads
 
-`lid-lsp` reloads the project when a file is saved and when a watched file changes on disk: `*.md`, `index.yaml`, and code files with the extensions `rs`, `ts`, `tsx`, `js`, `jsx`, `py`, `go`, `java`, `scala`. Changes on disk to other file types show up at the next save or other reload.
+`lid-lsp` reloads the project when a file is saved and when a watched file changes on disk: `*.md`, the YAML files under `docs/arrows/`, YAML eval cases under an `evals` directory, `*.json`, and code files with any extension `lidc` counts as code. Changes on disk to other file types show up at the next save or other reload.
 
 `lid-lsp` logs to stderr, with verbosity set by the `RUST_LOG` environment variable (default `info`). LSP4IJ's **Language Servers** tool window shows the server's log and traces.
 

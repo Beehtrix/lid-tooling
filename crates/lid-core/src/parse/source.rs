@@ -681,6 +681,16 @@ static LISP: CommentSyntax = CommentSyntax {
     templates: false,
 };
 
+/// Every extension [`comment_syntax_for`] knows, in its order: the files
+/// counted as code, for front ends that watch or open them. A test checks
+/// the two agree.
+pub const CODE_EXTENSIONS: &[&str] = &[
+    "rs", "go", "java", "scala", "sc", "sbt", "kt", "kts", "swift", "cs", "cpp", "c", "h", "hpp",
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "proto", "dart", "groovy", "gradle",
+    "py", "rb", "sh", "bash", "zsh", "fish", "ps1", "ex", "exs", "zig", "php", "tf", "hcl", "sql",
+    "lua", "hs", "clj", "cljs", "cljc",
+];
+
 /// Comment syntax by extension. This table is also the list of code
 /// extensions: [`classify_path`] treats a file as code exactly when it has
 /// a row here. `None` means the keyword-only rule applies. Block forms
@@ -1537,6 +1547,25 @@ mod tests {
             "crates/cli/tests/fixtures/sample.md",
         );
         assert_eq!(out[0].kind, CitationKind::Other);
+    }
+
+    #[test]
+    fn code_extensions_are_the_comment_syntax_table() {
+        // The quoted extensions in `comment_syntax_for`'s match.
+        let source = include_str!("source.rs");
+        let start = source.find("fn comment_syntax_for").unwrap();
+        let end = start + source[start..].find("_ => None").unwrap();
+        let mut table: Vec<&str> = source[start..end].split('"').skip(1).step_by(2).collect();
+        let mut listed = CODE_EXTENSIONS.to_vec();
+        table.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(listed, table);
+        for ext in CODE_EXTENSIONS {
+            assert!(
+                comment_syntax_for(Path::new(&format!("x.{ext}"))).is_some(),
+                "{ext}"
+            );
+        }
     }
 
     #[test]

@@ -14,8 +14,8 @@
 //!
 //! * **`didSave`** — the editor flushed a buffer to disk;
 //! * **`workspace/didChangeWatchedFiles`** — something outside the editor
-//!   (an AI agent, `git checkout`) changed files. Watchers for `**/*.md`,
-//!   `**/index.yaml` and common source extensions are registered in
+//!   (an AI agent, `git checkout`) changed files. Watchers for every file
+//!   a finding can come from ([`watcher_globs`]) are registered in
 //!   `initialized`.
 //!
 //! Both go through one trailing debounce ([`RELOAD_DEBOUNCE`]) with a
@@ -246,6 +246,28 @@ fn is_arrow_doc_buffer(uri: &Url) -> bool {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("md"))
         && path.contains("/docs/arrows/")
+}
+
+/// The files whose change on disk can change a finding, as watcher globs:
+/// Markdown, the YAML under `docs/arrows/` (`index.yaml`, `stamps.yaml`),
+/// YAML eval cases, JSON (`spec_ids` citations, a baseline), and every
+/// extension `lid-core` counts as code.
+fn watcher_globs() -> Vec<String> {
+    [
+        "**/*.md",
+        "**/docs/arrows/*.yaml",
+        "**/evals/**/*.yaml",
+        "**/evals/**/*.yml",
+        "**/*.json",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(
+        lid_core::parse::source::CODE_EXTENSIONS
+            .iter()
+            .map(|ext| format!("**/*.{ext}")),
+    )
+    .collect()
 }
 
 /// The language server: a handle on [`State`], which a spawned reload can
@@ -952,25 +974,13 @@ impl LanguageServer for LidServer {
                 )
                 .await;
 
-            let watchers = [
-                "**/*.md",
-                "**/index.yaml",
-                "**/*.rs",
-                "**/*.ts",
-                "**/*.tsx",
-                "**/*.js",
-                "**/*.jsx",
-                "**/*.py",
-                "**/*.go",
-                "**/*.java",
-                "**/*.scala",
-            ]
-            .iter()
-            .map(|glob| FileSystemWatcher {
-                glob_pattern: GlobPattern::String((*glob).to_owned()),
-                kind: None,
-            })
-            .collect::<Vec<_>>();
+            let watchers = watcher_globs()
+                .into_iter()
+                .map(|glob| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String(glob),
+                    kind: None,
+                })
+                .collect::<Vec<_>>();
 
             let opts = DidChangeWatchedFilesRegistrationOptions { watchers };
             if let Ok(opts_value) = serde_json::to_value(opts) {
@@ -1339,6 +1349,24 @@ mod tests {
 
     fn url(path: &str) -> Url {
         Url::parse(&format!("file://{path}")).unwrap()
+    }
+
+    #[test]
+    fn the_watchers_cover_every_file_lid_core_reads_citations_from() {
+        let globs = watcher_globs();
+        for ext in lid_core::parse::source::CODE_EXTENSIONS {
+            let glob = format!("**/*.{ext}");
+            assert!(globs.contains(&glob), "{glob} not watched");
+        }
+        for glob in [
+            "**/evals/**/*.yaml",
+            "**/evals/**/*.yml",
+            "**/*.json",
+            "**/*.md",
+            "**/docs/arrows/*.yaml",
+        ] {
+            assert!(globs.iter().any(|g| g == glob), "{glob} not watched");
+        }
     }
 
     #[test]

@@ -80,9 +80,9 @@ If no server is found, the extension says "Set `lid.serverPath` or install `lid-
 `lid-lsp` loads the project when it starts, before any file is opened, and reloads it:
 
 - when you save a file;
-- when a watched file changes on disk, for example after `git checkout` or an edit by an agent. The watched files are `*.md`, `index.yaml`, and code files with the extensions `rs`, `ts`, `tsx`, `js`, `jsx`, `py`, `go`, `java`, `scala`.
+- when a watched file changes on disk, for example after `git checkout` or an edit by an agent. The watched files are `*.md`, the YAML files under `docs/arrows/`, YAML eval cases under an `evals` directory, `*.json`, and code files with any extension `lidc` counts as code.
 
-Changes on disk to other file types (`.kt` sources, JSON or YAML eval files, and so on) show up at the next save or other reload. **LID: Restart LID Server** forces one.
+Changes on disk to other file types show up at the next save or other reload. **LID: Restart LID Server** forces one.
 
 ## Troubleshooting
 

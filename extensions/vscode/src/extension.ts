@@ -242,6 +242,8 @@ async function startServer(context: vscode.ExtensionContext): Promise<void> {
             // Mirrors `comment_syntax_for` in crates/lid-core/src/parse/source.rs;
             // code-extensions.test.ts checks the two agree.
             { scheme: 'file', pattern: CODE_PATTERN },
+            // YAML eval cases, which `lidc` counts as tests.
+            { scheme: 'file', pattern: '**/evals/**/*.{yaml,yml}' },
             // LID artifact files.
             { scheme: 'file', pattern: '**/docs/intent/**/*.md' },
             { scheme: 'file', pattern: '**/docs/arrows/**/*.md' },

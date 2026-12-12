@@ -97,6 +97,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   pages again, keeping the `#anchor`, instead of answering 404.
 - The Orca status item no longer shows the previous workspace's check result after switching to another LID
   workspace: it is hidden until the new workspace's `lid-lsp` reports.
+- `lid-lsp` reloads when any file a finding can come from changes on disk: YAML eval cases under an `evals`
+  directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
+  not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown
+  citations in them are reported as you type.
 - In a `schema_version: 1` project, `lidc impact` and `lid_impact` map a design doc under `docs/llds/` or a specs file
   without the `-specs` suffix to the segment whose arrow doc lists it under `### LLD` or `### EARS`, instead of
   reporting it unmapped.
