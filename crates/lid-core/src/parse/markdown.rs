@@ -759,7 +759,10 @@ pub fn load_arrow_doc(path: &Path) -> Result<ArrowDoc> {
 /// in `unrecognized_reference_sections`, so that future additions to the
 /// methodology don't fail parsing. Bullet text is collected from all inline events (plain
 /// text, inline code) so that both `` `path.md` `` and `path.md §Section`
-/// forms are preserved verbatim for later path resolution.
+/// forms are preserved verbatim for later path resolution. A nested
+/// bullet is recorded on its own, after its parent, and its text is not
+/// part of the parent's; a bullet with no path in it is ignored by every
+/// reader, so a sub-bullet note costs nothing.
 #[must_use]
 pub fn parse_arrow_doc(content: &str, source_path: &Path) -> ArrowDoc {
     let content = super::strip_bom(content);
@@ -769,15 +772,19 @@ pub fn parse_arrow_doc(content: &str, source_path: &Path) -> ArrowDoc {
     let mut section: Option<&'static str> = None;
     let mut collecting_heading: Option<HeadingLevel> = None;
     let mut heading_buf = String::new();
-    let mut in_item = false;
-    let mut item_buf = String::new();
+    // Every bullet under `## References` in document order, with its
+    // section, and the bullets open around the current event, innermost
+    // last: a nested bullet is its own entry and does not take its parent's
+    // text.
+    let mut bullets: Vec<(Option<&'static str>, String)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
 
     for event in Parser::new(content) {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 collecting_heading = Some(level);
                 heading_buf.clear();
-                in_item = false;
+                open.clear();
             }
             Event::End(TagEnd::Heading(level)) => {
                 let text = heading_buf.trim().to_owned();
@@ -801,30 +808,44 @@ pub fn parse_arrow_doc(content: &str, source_path: &Path) -> ArrowDoc {
                 heading_buf.push_str(&t);
             }
             Event::Start(Tag::Item) if in_references => {
-                in_item = true;
-                item_buf.clear();
+                bullets.push((section, String::new()));
+                open.push(bullets.len() - 1);
             }
-            Event::End(TagEnd::Item) if in_item => {
-                let bullet = item_buf.trim().to_owned();
-                if !bullet.is_empty() {
-                    match section {
-                        Some("HLD") => refs.hld.push(bullet),
-                        Some("LLD") => refs.lld.push(bullet),
-                        Some("EARS") => refs.ears.push(bullet),
-                        Some("Tests") => refs.tests.push(bullet),
-                        Some("Code") => refs.code.push(bullet),
-                        _ => {}
-                    }
+            Event::End(TagEnd::Item) => {
+                open.pop();
+            }
+            Event::Text(t) => {
+                if let Some(&i) = open.last() {
+                    bullets[i].1.push_str(&t);
                 }
-                in_item = false;
             }
-            Event::Text(t) if in_item => item_buf.push_str(&t),
-            Event::Code(t) if in_item => {
-                item_buf.push('`');
-                item_buf.push_str(&t);
-                item_buf.push('`');
+            Event::Code(t) => {
+                if let Some(&i) = open.last() {
+                    let buf = &mut bullets[i].1;
+                    buf.push('`');
+                    buf.push_str(&t);
+                    buf.push('`');
+                }
             }
-            Event::SoftBreak | Event::HardBreak if in_item => item_buf.push(' '),
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(&i) = open.last() {
+                    bullets[i].1.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    for (section, bullet) in bullets {
+        let bullet = bullet.trim().to_owned();
+        if bullet.is_empty() {
+            continue;
+        }
+        match section {
+            Some("HLD") => refs.hld.push(bullet),
+            Some("LLD") => refs.lld.push(bullet),
+            Some("EARS") => refs.ears.push(bullet),
+            Some("Tests") => refs.tests.push(bullet),
+            Some("Code") => refs.code.push(bullet),
             _ => {}
         }
     }
@@ -1055,14 +1076,16 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
     let mut section: Option<&'static str> = None;
     let mut collecting_heading = false;
     let mut heading_buf = String::new();
-    let mut item: Option<RefItem> = None;
+    // The items open around the current event, innermost last: a nested
+    // item's text is its own, not its parent's.
+    let mut items: Vec<RefItem> = Vec::new();
 
     for (event, range) in Parser::new(content).into_offset_iter() {
         match event {
             Event::Start(Tag::Heading { .. }) => {
                 collecting_heading = true;
                 heading_buf.clear();
-                item = None;
+                items.clear();
             }
             Event::End(TagEnd::Heading(level)) => {
                 collecting_heading = false;
@@ -1078,9 +1101,9 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
                 }
             }
             Event::Text(t) | Event::Code(t) if collecting_heading => heading_buf.push_str(&t),
-            Event::Start(Tag::Item) if in_references => item = Some(RefItem::default()),
+            Event::Start(Tag::Item) if in_references => items.push(RefItem::default()),
             Event::End(TagEnd::Item) => {
-                let Some(it) = item.take() else {
+                let Some(it) = items.pop() else {
                     continue;
                 };
                 let Some(section) = section else {
@@ -1101,13 +1124,13 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
                 });
             }
             Event::Text(t) => {
-                if let Some(it) = item.as_mut() {
+                if let Some(it) = items.last_mut() {
                     it.text.push((it.buf.len(), t.len(), range));
                     it.buf.push_str(&t);
                 }
             }
             Event::Code(t) => {
-                if let Some(it) = item.as_mut() {
+                if let Some(it) = items.last_mut() {
                     it.code.get_or_insert(range);
                     it.buf.push('`');
                     it.buf.push_str(&t);
@@ -1115,13 +1138,15 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some(it) = item.as_mut() {
+                if let Some(it) = items.last_mut() {
                     it.buf.push(' ');
                 }
             }
             _ => {}
         }
     }
+    // A nested item ends before its parent: back to document order.
+    out.sort_by_key(|s| s.byte_range.start);
     out.extend(table_references(content));
     out
 }
@@ -1338,6 +1363,24 @@ pub fn parse_lld(content: &str, source_path: &Path) -> LldDoc {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reference_bullet_keeps_its_path_when_it_has_sub_bullets() {
+        let doc = "## References\n\n### LLD\n- docs/a.md\n  - sub note\n- Design docs:\n  - `docs/b.md`\n";
+        let refs = parse_arrow_doc(doc, Path::new("a.md")).references;
+        assert_eq!(
+            refs.lld,
+            vec!["docs/a.md", "sub note", "Design docs:", "`docs/b.md`"]
+        );
+        let paths: Vec<String> = arrow_reference_spans(doc)
+            .into_iter()
+            .map(|s| {
+                assert_eq!(doc[s.byte_range.clone()], s.path);
+                s.path
+            })
+            .collect();
+        assert_eq!(paths, vec!["docs/a.md", "docs/b.md"]);
+    }
 
     #[test]
     fn arrow_reference_spans_locate_the_path() {

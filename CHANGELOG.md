@@ -147,6 +147,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   directory, JSON, `docs/arrows/stamps.yaml` and code in every language `lidc` reads (`.kt`, `.cs`, `.rb`, `.sh`, …),
   not only Markdown, `index.yaml` and nine code extensions. VS Code also sends YAML eval cases to `lid-lsp`, so unknown
   citations in them are reported as you type.
+- An arrow-doc reference bullet with nested sub-bullets keeps its own path, instead of being replaced by the last
+  sub-bullet's text, which `reference-coherence`, the editor links and schema 1 spec discovery then missed. Each
+  sub-bullet counts on its own: a prose note is ignored and a path is a reference.
 - In a `schema_version: 1` project, `lidc impact` and `lid_impact` map a design doc under `docs/llds/` or a specs file
   without the `-specs` suffix to the segment whose arrow doc lists it under `### LLD` or `### EARS`, instead of
   reporting it unmapped.

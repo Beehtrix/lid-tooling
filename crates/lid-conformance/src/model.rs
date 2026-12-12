@@ -306,9 +306,11 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
             }
             continue;
         }
+        // A sub-bullet is a bullet of its own.
+        let item = line.trim_start();
         let (Some(sec), Some(bullet)) = (
             section,
-            line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")),
+            item.strip_prefix("- ").or_else(|| item.strip_prefix("* ")),
         ) else {
             continue;
         };
