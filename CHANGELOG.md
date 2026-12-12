@@ -81,6 +81,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   says what LID expects: `arrows` as a map keyed by segment ID rather than a list of `- id:` entries, a
   `schema_version` (and `arrows:` rather than `segments:`), lower-case kebab-case segment IDs, and `detail:` on every
   segment.
+- The Intent Navigator page in the VS Code, IntelliJ and Orca releases no longer sets the `window.cy` and
+  `window.__lidCy` globals; only the build the real-IDE UI suites drive (`LID_NAVIGATOR_TEST_HOOKS=1`) has them.
 
 ### Fixed
 

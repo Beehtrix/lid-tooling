@@ -4,7 +4,7 @@
   "description": "The LID Intent Navigator page, bundled once and hosted by the VS Code, IntelliJ and Orca plugins.",
   "license": "MIT OR Apache-2.0",
   "scripts": {
-    "build": "tsc --noEmit && esbuild src/main.ts --bundle --outfile=dist/navigator.js --platform=browser --format=iife --loader:.css=text --minify --legal-comments=none",
+    "build": "tsc --noEmit && node build.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

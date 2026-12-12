@@ -53,5 +53,8 @@ if (process.env.VSCODE_VERSION) {
     args.push('--code_version', process.env.VSCODE_VERSION);
 }
 
+// Package the Navigator page with the hook the suite reads the graph from
+// (extensions/navigator-ui/build.mjs); release packages leave it out.
+process.env.LID_NAVIGATOR_TEST_HOOKS = '1';
 const r = spawnSync('npx', args, { cwd: extRoot, stdio: 'inherit', shell: process.platform === 'win32' });
 process.exit(r.status ?? 1);

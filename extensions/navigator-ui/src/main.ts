@@ -266,8 +266,11 @@ function render(payload: Graph): void {
     cy.on('dragpan scrollzoom pinchzoom', () => { viewportChosen = true; });
     // UI tests read node positions from here to click graph nodes, which
     // exist only on the canvas: VS Code's suite reads __lidCy, IntelliJ's cy.
-    const globals = window as unknown as { __lidCy?: cytoscape.Core; cy?: cytoscape.Core };
-    globals.cy = globals.__lidCy = cy;
+    // Only in the test build (see build.mjs); release bundles leave it out.
+    if (LID_TEST_HOOKS) {
+        const globals = window as unknown as { __lidCy?: cytoscape.Core; cy?: cytoscape.Core };
+        globals.cy = globals.__lidCy = cy;
+    }
 
     wireInteractions();
 }

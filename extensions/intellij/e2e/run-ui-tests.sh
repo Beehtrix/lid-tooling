@@ -21,6 +21,8 @@ project="$(mktemp -d "${TMPDIR:-/tmp}/lid-ij-XXXXXX")"
 project="$(cd "$project" && pwd -P)"
 cp -R "$fixture/." "$project/"
 log="${UI_IDE_LOG:-$project.ide.log}"
+# Build the Navigator page with the hook NavigatorTest reads the graph from.
+export LID_NAVIGATOR_TEST_HOOKS=1
 
 cd "$here"
 ./gradlew --no-daemon -q runIdeForUiTests -PlidProject="$project" >"$log" 2>&1 &

@@ -87,4 +87,6 @@ The page has no unit tests of its own; the Orca bridge is tested in
 (`extensions/vscode/e2e/ui/navigator.ui.ts`) drives it in a real VS Code, and
 reads the Cytoscape core from `window.__lidCy`; the IntelliJ UI suite
 (`extensions/intellij/src/uiTest/.../NavigatorTest.kt`) drives it in a real
-IntelliJ IDEA over Chrome DevTools and reads `window.cy`.
+IntelliJ IDEA over Chrome DevTools and reads `window.cy`. Those globals exist
+only in a build made with `LID_NAVIGATOR_TEST_HOOKS=1`, which both suites' runners
+set; every other build leaves them out, and `build.mjs` fails if one does not.

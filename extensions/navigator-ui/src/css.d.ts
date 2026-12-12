@@ -1,4 +1,4 @@
-// esbuild loads .css files as text (--loader:.css=text).
+// esbuild loads .css files as text (see build.mjs).
 declare module '*.css' {
     const text: string;
     export default text;

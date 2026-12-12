@@ -75,7 +75,10 @@ val buildNavigatorUi by tasks.registering(Exec::class) {
         navigatorUi.file("package.json"),
         navigatorUi.file("package-lock.json"),
         navigatorUi.file("tsconfig.json"),
+        navigatorUi.file("build.mjs"),
     )
+    // e2e/run-ui-tests.sh sets it to build the page with the UI-test hook.
+    inputs.property("testHooks", providers.environmentVariable("LID_NAVIGATOR_TEST_HOOKS").orElse(""))
     outputs.file(navigatorUi.file("dist/navigator.js"))
 }
 
