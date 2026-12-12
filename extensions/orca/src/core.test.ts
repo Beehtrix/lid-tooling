@@ -4,7 +4,6 @@ import type { Server } from './server'
 
 const ROOT = '/work/shop'
 const WS = 'proj::/work/shop'
-const CAPS = ['workspace:read', 'workspace:write', 'terminal:send', 'agent:read']
 const GRAPH = { nodes: [{ id: 'auth', label: 'auth', status: 'MAPPED' }], edges: [], clusters: {} }
 const V1 = { experimental: { lidNavigator: { version: 1 } } }
 const INDEX_CHANGED = { changes: [{ uri: 'file:///work/shop/docs/arrows/index.yaml', type: 2 }] }
@@ -88,7 +87,6 @@ function setup(overrides: Partial<Deps> = {}, results: Record<string, unknown> =
     ...overrides
   }
   const host = mockHost({
-    capabilities: CAPS,
     results: {
       'workspace.readContext': focused,
       'workspace.list': listed(),
