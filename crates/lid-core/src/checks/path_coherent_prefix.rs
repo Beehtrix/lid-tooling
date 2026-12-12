@@ -5,6 +5,7 @@
 //! declared prefix doesn't match what the path implies, so teams can adopt the
 //! LID 1.2.0 convention incrementally without an immediate hard failure.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::LidRepo;
@@ -73,8 +74,76 @@ impl Check for PathCoherentPrefixCheck {
             }
         }
 
+        findings.extend(conflicting_design_prefixes(repo));
         findings
     }
+}
+
+/// One warning per `docs/intent/` folder whose design docs declare more
+/// than one prefix: none of them then applies, and the folder path is used
+/// instead, which is rarely what either author meant.
+fn conflicting_design_prefixes(repo: &LidRepo) -> Vec<Finding> {
+    let mut by_dir: BTreeMap<&Path, Vec<(&Path, &str)>> = BTreeMap::new();
+    for doc in &repo.llds {
+        let Some(prefix) = doc
+            .prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        let rel = doc.path.strip_prefix(&repo.root).unwrap_or(&doc.path);
+        if !rel.starts_with("docs/intent") {
+            continue;
+        }
+        if let Some(dir) = doc.path.parent() {
+            by_dir.entry(dir).or_default().push((&doc.path, prefix));
+        }
+    }
+    let mut findings = Vec::new();
+    for mut docs in by_dir.into_values() {
+        let distinct: BTreeSet<&str> = docs.iter().map(|(_, p)| *p).collect();
+        if distinct.len() < 2 {
+            continue;
+        }
+        docs.sort_unstable();
+        let shown = |(path, prefix): &(&Path, &str)| {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            format!("`{prefix}` in {name}")
+        };
+        let list: Vec<String> = docs.iter().map(shown).collect();
+        let (first, rest) = (docs[0].0, &docs[1..]);
+        findings.push(Finding {
+            related: rest
+                .iter()
+                .map(|(path, _)| Location {
+                    path: path.to_path_buf(),
+                    line: None,
+                })
+                .collect(),
+            check: CheckId::PathCoherentPrefix,
+            severity: Severity::Warning,
+            category: Category::Schema,
+            message: format!(
+                "design docs in one folder declare different prefixes ({}); the folder path's prefix is used instead",
+                list.join(", ")
+            ),
+            location: Some(Location {
+                path: first.to_path_buf(),
+                line: None,
+            }),
+            spec: None,
+            remediation: Some(
+                "declare the same `prefix:` in every design doc of the folder, or move a doc to its own segment folder"
+                    .into(),
+            ),
+        });
+    }
+    findings
 }
 
 /// Derive the expected spec prefix from an absolute spec file path.
@@ -339,6 +408,48 @@ mod tests {
             "message: {}",
             findings[0].message
         );
+    }
+
+    #[test]
+    fn design_docs_in_one_folder_with_different_prefixes_warn_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let intent = root.join("docs/intent/auth");
+        std::fs::create_dir_all(&intent).unwrap();
+        std::fs::create_dir_all(root.join("docs/arrows")).unwrap();
+        std::fs::write(
+            root.join("docs/arrows/index.yaml"),
+            "schema_version: 2\narrows: {}\n",
+        )
+        .unwrap();
+        std::fs::write(intent.join("auth-design.md"), "---\nprefix: A\n---\n# a\n").unwrap();
+        std::fs::write(intent.join("login-design.md"), "---\nprefix: B\n---\n# b\n").unwrap();
+        std::fs::write(intent.join("auth-specs.md"), "# auth specs\n").unwrap();
+        let repo = LidRepo::discover(root).unwrap();
+        let findings = PathCoherentPrefixCheck.run(&repo);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let f = &findings[0];
+        assert_eq!(f.severity, Severity::Warning);
+        assert!(
+            f.message
+                .contains("`A` in auth-design.md, `B` in login-design.md"),
+            "{}",
+            f.message
+        );
+        assert!(
+            f.location
+                .as_ref()
+                .unwrap()
+                .path
+                .ends_with("auth-design.md")
+        );
+        assert_eq!(f.related.len(), 1);
+        assert!(f.related[0].path.ends_with("login-design.md"));
+
+        // The same prefix twice is no conflict.
+        std::fs::write(intent.join("login-design.md"), "---\nprefix: A\n---\n# b\n").unwrap();
+        let repo = LidRepo::discover(root).unwrap();
+        assert_eq!(PathCoherentPrefixCheck.run(&repo).len(), 0);
     }
 
     #[test]

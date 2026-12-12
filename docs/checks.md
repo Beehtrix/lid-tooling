@@ -183,6 +183,9 @@ A spec file's declared `prefix:` should match the prefix its folder implies: `AU
 When a design doc in the same folder declares `prefix:`, as LID 1.4's template does, the spec file's `prefix:` is
 compared with that instead of the folder path. A spec file without `prefix:` is not checked.
 
+When the design docs in one folder declare different prefixes, none of them applies and the folder path's prefix is
+used. That is reported once per folder as a warning at the first design doc, naming each doc and its prefix.
+
 ### `misplaced-ears`
 
 Spec lines in a design doc (`*-design.md`) or in `docs/high-level-design.md` are reported. Spec lines are only

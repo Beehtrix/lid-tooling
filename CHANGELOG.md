@@ -29,6 +29,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Added
 
+- `path-coherent-prefix` warns when the design docs in one `docs/intent/` folder declare different prefixes, naming
+  each doc and its prefix. None of them applied, and the folder path's prefix was used without a word.
 - Arrow-doc references written as a table under `## References` (`| LLD | `docs/llds/x.md` |`) are read like the
   bullet lists, by the row's first column (`HLD`, `LLD`/`design`, `EARS`/`spec`, `Tests`/`Eval`, `Code`/`Source`), so
   `orphan` and `reference-coherence` see them and the editor links them. A path after "pending" is not a reference yet.
