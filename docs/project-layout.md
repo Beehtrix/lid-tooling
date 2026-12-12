@@ -377,7 +377,7 @@ CREATE INDEX sessions_by_user ON sessions (user_id); -- @spec AUTH-002
 ```
 
 - `@spec` is case-sensitive and is followed by whitespace and one or more IDs, separated by commas and/or whitespace (`@spec AUTH-001, AUTH-002`).
-- The list ends at the first token that is not a spec ID, so prose after it is not cited: in `// @spec AUTH-001 — hashes with SHA-256` only `AUTH-001` is cited. Punctuation glued to an ID (`:`, `.`, `)`, …) does not stop the ID being cited, but ends the list after it: `// @spec AUTH-001: hashes with SHA-256` cites `AUTH-001`. An ID-shaped token with no digit does not end the list but is not cited either: `@spec A-B, A-1` cites `A-1`.
+- The list ends at the first token that is not a spec ID, so prose after it is not cited: in `// @spec AUTH-001 — hashes with SHA-256` only `AUTH-001` is cited. Punctuation glued to an ID (`:`, `.`, `)`, …) does not stop the ID being cited, but ends the list after it: `// @spec AUTH-001: hashes with SHA-256` cites `AUTH-001`. The rule is purely lexical: an ID-shaped word directly after the list, with only whitespace between, is part of it, so `// @spec AUTH-001 SHA-256` cites `SHA-256` too. Separate prose from the list with `—` or `:`. An ID-shaped token with no digit does not end the list but is not cited either: `@spec A-B, A-1` cites `A-1`.
 - Several citations on adjacent lines are fine.
 
 In code files, the `@spec` must be inside a comment, using the comment syntax of the file's extension:

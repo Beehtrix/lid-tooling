@@ -7,7 +7,9 @@
 //! first token that is not an ID. Punctuation glued to an ID (`A-1:`,
 //! `A-1.`, `A-1)`) ends the list after that ID, which is cited.
 //! ID-shaped prose before the keyword or after the list (`SHA-256`,
-//! `UTF-8`, `RFC-7231`) is not a citation. This
+//! `UTF-8`, `RFC-7231`) is not a citation. The rule is lexical: an
+//! ID-shaped word separated from the list by whitespace alone is part of
+//! the list (`@spec A-1 SHA-256` cites `SHA-256`). This
 //! is deliberately narrower than the upstream Node reference
 //! implementation (`coherence-check.mjs`), which takes every spec-shaped
 //! identifier on an `@spec` line.
@@ -2320,6 +2322,13 @@ mod tests {
         for (line, want) in cases {
             assert_eq!(ids(line), want, "line: {line}");
         }
+    }
+
+    #[test]
+    fn an_id_shaped_word_after_only_whitespace_is_in_the_list() {
+        assert_eq!(ids("// @spec A-1 SHA-256"), ["A-1", "SHA-256"]);
+        assert_eq!(ids("// @spec A-1 — SHA-256"), ["A-1"]);
+        assert_eq!(ids("// @spec A-1: SHA-256"), ["A-1"]);
     }
 
     #[test]
