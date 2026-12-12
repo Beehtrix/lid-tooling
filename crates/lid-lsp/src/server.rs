@@ -129,10 +129,14 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
             }
             if let Some(path) = repo.settings().baseline {
                 // A baseline that cannot be read hides nothing: every finding
-                // is shown rather than none.
+                // is shown rather than none, and one more says why, since
+                // `lidc check` stops on it.
                 match lid_core::settings::split_by_baseline(&repo, findings.clone(), &path) {
                     Ok(split) => findings = split.new,
-                    Err(e) => tracing::warn!(error = %e, "settings.baseline not applied"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "settings.baseline not applied");
+                        findings.push(unreadable_baseline(&repo, &e));
+                    }
                 }
             }
             let map = wsd::group_findings(&repo.root, &findings);
@@ -157,6 +161,47 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
             }
         }
     }
+}
+
+/// The `schema` error on `index.yaml`'s `baseline:` line for a
+/// `settings.baseline` that cannot be applied: the editor then shows every
+/// finding, while `lidc check` stops with this error.
+fn unreadable_baseline(repo: &LidRepo, error: &lid_core::settings::ApplyBaselineError) -> Finding {
+    let index = repo.root.join("docs").join("arrows").join("index.yaml");
+    let line = std::fs::read_to_string(&index)
+        .ok()
+        .and_then(|text| baseline_line(&text));
+    Finding {
+        check: CheckId::Schema,
+        severity: lid_core::checks::Severity::Error,
+        category: lid_core::checks::Category::Schema,
+        message: format!(
+            "settings.baseline is not applied ({error}), so every finding is shown; `lidc check` fails on this"
+        ),
+        location: Some(lid_core::checks::Location { path: index, line }),
+        spec: None,
+        remediation: Some(
+            "point settings.baseline at a baseline file, or write one with `lidc check --write-baseline`"
+                .to_owned(),
+        ),
+        related: Vec::new(),
+    }
+}
+
+/// The 1-based line of `baseline:` in the top-level `settings:` block of
+/// `index.yaml`'s `text`.
+fn baseline_line(text: &str) -> Option<usize> {
+    let mut in_settings = false;
+    for (i, line) in text.lines().enumerate() {
+        if !line.starts_with([' ', '\t', '#']) && !line.trim().is_empty() {
+            in_settings = line.trim_end() == "settings:";
+            continue;
+        }
+        if in_settings && line.trim_start().starts_with("baseline:") {
+            return Some(i + 1);
+        }
+    }
+    None
 }
 
 /// The file behind `uri`, resolved the way `lid-core` resolves the repo

@@ -627,6 +627,34 @@ fn a_clean_repo_gets_a_summary_too() {
 }
 
 #[test]
+fn an_unreadable_baseline_is_an_error_on_its_setting() {
+    // `lidc check` stops on it; the editor shows every finding, and says why.
+    let (_dir, root) = repo_with_problems();
+    let index = root.join("docs/arrows/index.yaml");
+    fs::write(
+        &index,
+        format!("{CYCLIC_INDEX}settings:\n  fail_on: error\n  baseline: missing.json\n"),
+    )
+    .unwrap();
+    let s = Session::start(&root);
+    let diags = s.wait_publish(&index, "a schema error", has("schema"));
+    let schema = diags.iter().find(|d| d["code"] == "schema").unwrap();
+    assert_eq!(schema["severity"], 1);
+    assert!(
+        schema["message"].as_str().unwrap().contains("missing.json"),
+        "{schema:?}"
+    );
+    let baseline_line = CYCLIC_INDEX.lines().count() + 2;
+    assert_eq!(
+        schema["range"]["start"]["line"],
+        u64::try_from(baseline_line).unwrap(),
+        "{schema:?}"
+    );
+    // Every finding is still shown.
+    assert!(has("dag")(&diags), "{diags:?}");
+}
+
+#[test]
 fn the_files_settings_results_and_base_read_are_watched() {
     // Re-running the tests or moving the base revision changes no watched
     // source file; the server asks to be told about those files too.

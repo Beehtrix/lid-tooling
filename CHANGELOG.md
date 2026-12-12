@@ -64,6 +64,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Changed
 
+- A `settings.baseline` that `lid-lsp` cannot read is reported as a `schema` error on the `baseline:` line of
+  `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):
   no prefix could be found, the prefix is invalid or the numbers in use overflow, or the `next:` value cannot be applied.
 - In the editor, `staleness` follows unsaved buffers: editing a stamped spec, or a test block citing it, shows the
