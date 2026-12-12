@@ -38,6 +38,10 @@ static SPEC_LINE: LazyLock<Regex> = LazyLock::new(|| {
 // project-layout.md §Spec IDs
 static SPEC_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$").unwrap());
+// project-layout.md §`@spec` in comments: an ID with punctuation glued to it
+// (`A-1:`, `A-1.`, `A-1)`) is cited, and the punctuation ends the list.
+static SPEC_ID_THEN_PUNCT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\W").unwrap());
 /// A line "clearly meant as a spec" (project-layout.md §Spec lines): any
 /// bullet, any one-character marker, then a bold run (the colon inside or
 /// outside it; group 1) or an ID without the bold.
@@ -524,8 +528,11 @@ pub fn classify(rel: &str) -> Kind {
 /// extensions the generator writes plus a few neighbours.
 fn comment_style(ext: &str) -> Option<(&'static [&'static str], &'static [char])> {
     match ext {
-        "rs" | "go" | "java" | "scala" | "ts" | "js" | "c" | "cpp" | "kt" | "swift" => {
-            Some((&["//"], &['"']))
+        "rs" | "go" | "java" | "scala" | "c" | "cpp" | "kt" | "swift" => Some((&["//"], &['"'])),
+        // The JavaScript family: `'` delimits strings too. Template literals
+        // and regex literals are not modelled.
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => {
+            Some((&["//"], &['"', '\'']))
         }
         "py" | "rb" | "sh" | "bash" | "zsh" => Some((&["#"], &['"', '\''])),
         "sql" | "lua" | "hs" => Some((&["--"], &['\''])),
@@ -641,8 +648,15 @@ fn ids_after_at_spec(s: &str) -> Vec<String> {
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|t| !t.is_empty())
         {
-            if is_spec_id(tok) {
-                out.push(tok.to_owned());
+            if SPEC_ID.is_match(tok) {
+                if is_spec_id(tok) {
+                    out.push(tok.to_owned());
+                }
+            } else if let Some(c) = SPEC_ID_THEN_PUNCT.captures(tok) {
+                if is_spec_id(&c[1]) {
+                    out.push(c[1].to_owned());
+                }
+                break;
             } else {
                 break;
             }

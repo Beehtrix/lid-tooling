@@ -4,8 +4,10 @@
 //! and extracts every `@spec SPEC-ID, SPEC-ID, …` reference. Only the
 //! citation list directly after each `@spec` keyword counts: a run of
 //! spec-shaped IDs separated by commas and/or whitespace, ending at the
-//! first token that is not an ID. ID-shaped prose before the keyword or
-//! after the list (`SHA-256`, `UTF-8`, `RFC-7231`) is not a citation. This
+//! first token that is not an ID. Punctuation glued to an ID (`A-1:`,
+//! `A-1.`, `A-1)`) ends the list after that ID, which is cited.
+//! ID-shaped prose before the keyword or after the list (`SHA-256`,
+//! `UTF-8`, `RFC-7231`) is not a citation. This
 //! is deliberately narrower than the upstream Node reference
 //! implementation (`coherence-check.mjs`), which takes every spec-shaped
 //! identifier on an `@spec` line.
@@ -2304,10 +2306,12 @@ mod tests {
 
     #[test]
     fn citation_list_ends_at_first_non_id_token() {
-        let cases: [(&str, &[&str]); 7] = [
+        let cases: [(&str, &[&str]); 9] = [
             ("// @spec A-1, A-2 — per RFC-7231", &["A-1", "A-2"]),
             ("// @spec A-1: UTF-8 only", &["A-1"]),
             ("// @spec A-1. ISO-8601 dates", &["A-1"]),
+            ("// (@spec A-1) B-2", &["A-1"]),
+            ("// @spec A-1, A-2:B-3", &["A-1", "A-2"]),
             ("/* @spec A-1 */ uses AES-128", &["A-1"]),
             ("<!-- @spec A-1 --> HTTP-2", &["A-1"]),
             ("// @spec A-1 per the spec, B-2", &["A-1"]),

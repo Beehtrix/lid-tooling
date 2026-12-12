@@ -179,6 +179,56 @@ fn model_and_core_agree_on_a_string_spanning_lines() {
     );
 }
 
+/// Citations the generator does not write: an ID with punctuation glued to
+/// it (`@spec WEB-003: …`, cited, the punctuation ends the list) and a
+/// `.tsx` file, which is code with `//` comments.
+// @spec CORE-005
+#[test]
+fn model_and_core_agree_on_glued_punctuation_and_tsx() {
+    use lid_conformance::generate::write;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  web:\n    status: MAPPED\n    detail: web.md\n",
+    );
+    write(root, "docs/arrows/web.md", "# web\n");
+    write(
+        root,
+        "docs/specs/web.md",
+        "---\nprefix: WEB\n---\n\n# web\n\n- [x] **WEB-001**: The page shall load.\n- [x] **WEB-002**: The page shall edit.\n",
+    );
+    write(
+        root,
+        "src/app/clubs/[id]/page.tsx",
+        "export default function Page() {\n  const u = 'http://x'; // @spec WEB-001: loads\n  // @spec WEB-002, WEB-404\n  return <p>Don't edit</p>; // @spec WEB-405: in a string\n}\n",
+    );
+    write(
+        root,
+        "src/main.rs",
+        "// @spec WEB-003: exec surfaces errors\n// @spec WEB-001. WEB-405 is prose\nfn main() {}\n",
+    );
+
+    let expected = bag(Model::load(root).findings());
+    let actual = only(&surfaces::core::findings(root), &MODEL_CHECKS);
+    let orphans: Vec<(&str, usize)> = expected
+        .keys()
+        .filter(|(c, ..)| c == "reverse-orphan")
+        .map(|(_, _, p, l)| (p.as_deref().unwrap(), l.unwrap()))
+        .collect();
+    assert_eq!(
+        orphans,
+        [("src/app/clubs/[id]/page.tsx", 3), ("src/main.rs", 1)],
+        "{expected:?}"
+    );
+    assert!(
+        expected == actual,
+        "model and lid-core disagree:\n{}",
+        diff("model", &expected, "lid-core", &actual)
+    );
+}
+
 /// Guards against a vacuous oracle: over many generated projects, every
 /// check the model covers must fire at least once.
 #[test]
