@@ -9,6 +9,9 @@
 # checks whether the script replaced it, and that nothing else was added when
 # it should fail.
 #
+# install.ps1 adds each case's install directory to the persistent User PATH;
+# the PATH is put back afterwards, so a local run leaves no dead entries.
+#
 # Usage: powershell -File scripts/test-install.ps1   (or pwsh -File ...)
 
 Set-StrictMode -Version Latest
@@ -89,16 +92,23 @@ function Test-Case {
     }
 }
 
-Test-Case -Mode "valid"     -ShouldInstall $true
-Test-Case -Mode "star"      -ShouldInstall $true
-Test-Case -Mode "mismatch"  -ShouldInstall $false -ErrorLike "Checksum mismatch for lidc-*"
-Test-Case -Mode "malformed" -ShouldInstall $false -ErrorLike "Malformed checksum file*"
-Test-Case -Mode "missing"   -ShouldInstall $false -ErrorLike "404*"
-Test-Case -Mode "valid"     -ShouldInstall $true  -Mcp -Lsp
-# All or nothing: a bad checksum for any requested binary installs none of them.
-Test-Case -Mode "mismatch"  -ShouldInstall $false -ErrorLike "Checksum mismatch for lid-mcp-*" -FailBin "lid-mcp" -Mcp
-Test-Case -Mode "missing"   -ShouldInstall $false -ErrorLike "404*" -FailBin "lid-lsp" -Mcp -Lsp
-
-Remove-Variable -Scope Global LidInstallTestMode, LidInstallFailBin
+$savedUserPath = [Environment]::GetEnvironmentVariable("PATH", "User")
+$savedPath = $env:PATH
+try {
+    Test-Case -Mode "valid"     -ShouldInstall $true
+    Test-Case -Mode "star"      -ShouldInstall $true
+    Test-Case -Mode "mismatch"  -ShouldInstall $false -ErrorLike "Checksum mismatch for lidc-*"
+    Test-Case -Mode "malformed" -ShouldInstall $false -ErrorLike "Malformed checksum file*"
+    Test-Case -Mode "missing"   -ShouldInstall $false -ErrorLike "404*"
+    Test-Case -Mode "valid"     -ShouldInstall $true  -Mcp -Lsp
+    # All or nothing: a bad checksum for any requested binary installs none of them.
+    Test-Case -Mode "mismatch"  -ShouldInstall $false -ErrorLike "Checksum mismatch for lid-mcp-*" -FailBin "lid-mcp" -Mcp
+    Test-Case -Mode "missing"   -ShouldInstall $false -ErrorLike "404*" -FailBin "lid-lsp" -Mcp -Lsp
+} finally {
+    [Environment]::SetEnvironmentVariable("PATH", $savedUserPath, "User")
+    $env:PATH = $savedPath
+    Remove-Variable -Scope Global LidInstallTestMode, LidInstallFailBin
+}
+if ([Environment]::GetEnvironmentVariable("PATH", "User") -ne $savedUserPath) { throw "User PATH was modified" }
 if ($failures -gt 0) { throw "$failures install.ps1 check(s) failed" }
 Write-Host "all install.ps1 checks passed"
