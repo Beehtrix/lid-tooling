@@ -623,6 +623,7 @@ fn cmd_fix(root: Option<&Path>, as_json: bool, args: &FixArgs) -> Result<ExitCod
     let findings = lid_core::settings::run_checks(&repo, only.as_ref());
     let planned = fix::fixes(&repo, &findings);
     if args.apply {
+        // The error names the fixes written before the one that failed.
         fix::apply(&repo, &planned).context("writing fixes")?;
     }
 

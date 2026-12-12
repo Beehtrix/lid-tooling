@@ -62,12 +62,25 @@ pub async fn lid_fix(registry: &RepoRegistry, input: FixInput) -> Result<String,
         if apply {
             fix::apply(&repo, &planned)?;
         }
-        Ok::<_, lid_core::edit::EditError>(planned)
+        Ok::<_, Box<fix::ApplyError>>(planned)
     })
     .await
-    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-    .map_err(McpToolError::from)
-    .map_err(ErrorData::from)?;
+    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+    let planned = match planned {
+        Ok(planned) => planned,
+        // Some fixes may be written: say which, and whether the project
+        // still loads after them.
+        Err(e) => {
+            let mut message = e.to_string();
+            if !e.written.is_empty()
+                && let Some(re) = registry.reload_error(Path::new(&input.project_root)).await
+            {
+                message =
+                    format!("{message}; after the written fixes the project does not load: {re}");
+            }
+            return Err(ErrorData::from(McpToolError::FixesPartlyWritten(message)));
+        }
+    };
 
     let rediscover_error = if apply && !planned.is_empty() {
         registry.reload_error(Path::new(&input.project_root)).await

@@ -378,7 +378,7 @@ Lists the spec-marker changes that resolve current findings, the quick fixes `li
 
 Without `--only` the fixes cover the project's `settings.checks` (see [Settings](project-layout.md#settings)). Without `--apply` no file is changed. Both checks call their findings a judgement (was the work really done, or is the citation stale?), so review the list before applying it. `--only` limits the fixes to some checks. A spec ID defined more than once gets no fix, and neither does an undefined citation (`reverse-orphan`), whose fix is a requirement to write or a typo to correct.
 
-Text output is one row per fix, `file:line  Mark AUTH-001 implemented  (check)`. `--json` prints `{applied, fixes}`, each fix `{check, spec, path, line, from, to, title}` with `path` relative to the root, the result of the `lid_fix` MCP tool. The exit code is 0 whether or not there are fixes.
+Text output is one row per fix, `file:line  Mark AUTH-001 implemented  (check)`. `--json` prints `{applied, fixes}`, each fix `{check, spec, path, line, from, to, title}` with `path` relative to the root, the result of the `lid_fix` MCP tool. The exit code is 0 whether or not there are fixes. Each fix is written to its specs file atomically, one after another; if one cannot be written, `--apply` stops there and exits 2 with an error naming that fix and the fixes already written, which stay written.
 
 ## lidc stamp
 

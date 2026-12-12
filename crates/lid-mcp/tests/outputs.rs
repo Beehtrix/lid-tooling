@@ -677,6 +677,50 @@ async fn fix_checks_filter_limits_the_fixes() {
     assert_eq!(fixed(&v), ["AUTH-002"], "{v}");
 }
 
+// @spec MCP-075
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_fix_apply_names_the_fixes_already_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    write(
+        dir.path(),
+        "docs/intent/billing/billing-specs.md",
+        "# billing\n\n- [ ] **BILLING-001**: The system shall bill.\n",
+    );
+    write(dir.path(), "tests/bill.rs", "// @spec BILLING-001\n");
+    let billing = dir.path().join("docs/intent/billing");
+    let mode = |m| fs::set_permissions(&billing, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    if fs::write(billing.join(".probe"), "").is_ok() {
+        // Running as root: the directory cannot be made unwritable.
+        mode(0o755);
+        return;
+    }
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+
+    let r = raw(
+        &c,
+        "lid_fix",
+        json!({"project_root": root, "checks": ["spec-status-counts"], "apply": true}),
+    )
+    .await;
+    mode(0o755);
+
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let text = &r.content[0].as_text().unwrap().text;
+    assert!(
+        text.contains(
+            "Mark BILLING-001 implemented at docs/intent/billing/billing-specs.md:3 failed after 1 of 2 fixes were written (Mark AUTH-002 implemented at docs/intent/auth/auth-specs.md:"
+        ),
+        "{text}"
+    );
+    let auth = fs::read_to_string(dir.path().join("docs/intent/auth/auth-specs.md")).unwrap();
+    assert!(auth.contains("- [x] **AUTH-002**"), "{auth}");
+}
+
 // @spec MCP-069
 #[tokio::test]
 async fn stamp_records_hashes_that_lid_check_compares() {

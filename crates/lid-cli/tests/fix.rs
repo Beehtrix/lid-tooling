@@ -121,3 +121,68 @@ fn fix_text_output_lists_rows_and_counts() {
     assert!(out.ends_with("applied 2 fixes\n"), "{out}");
     assert_eq!(fix_text(dir.path(), &[]), "no fixes\n");
 }
+
+/// Make `dir` read-only, so no file can be created in it. `false` when the
+/// process can write there anyway (running as root), and the test cannot
+/// make a write fail.
+#[cfg(unix)]
+fn lock(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = dir.join(".probe");
+    if fs::write(&probe, "").is_ok() {
+        fs::remove_file(probe).unwrap();
+        return false;
+    }
+    true
+}
+
+#[cfg(unix)]
+fn unlock(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+// @spec CLI-031
+#[cfg(unix)]
+#[test]
+fn a_failed_apply_names_the_fixes_already_written() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    write(
+        dir.path(),
+        "docs/arrows/index.yaml",
+        "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n  billing:\n    status: MAPPED\n    detail: billing.md\n",
+    );
+    write(dir.path(), "docs/arrows/billing.md", "# billing\n");
+    write(
+        dir.path(),
+        "docs/intent/billing/billing-specs.md",
+        "# billing\n\n- [ ] **BILLING-001**: The system shall bill.\n",
+    );
+    write(dir.path(), "tests/bill.rs", "// @spec BILLING-001\n");
+    let billing = dir.path().join("docs/intent/billing");
+    if !lock(&billing) {
+        unlock(&billing);
+        return;
+    }
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["fix", "--only", "spec-status-counts", "--apply"])
+        .output()
+        .unwrap();
+    unlock(&billing);
+
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "Mark BILLING-001 implemented at docs/intent/billing/billing-specs.md:3 failed after 1 of 2 fixes were written (Mark AUTH-001 implemented at docs/intent/auth/auth-specs.md:3)"
+        ),
+        "{err}"
+    );
+    assert!(specs(dir.path()).contains("- [x] **AUTH-001**"));
+}

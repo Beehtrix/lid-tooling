@@ -47,6 +47,11 @@ pub enum McpToolError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// `lid_fix` stopped at a fix it could not write; the message names the
+    /// fixes written before it.
+    #[error("{0}")]
+    FixesPartlyWritten(String),
 }
 
 impl From<EditError> for McpToolError {

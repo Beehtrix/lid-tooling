@@ -29,3 +29,4 @@ prefix: CLI
 - [x] **CLI-028**: Where index.yaml sets settings.results, when lidc check is run with neither --results nor --no-results, and with no --only that leaves out proven-coverage, it shall add the proven-coverage findings for the JUnit files the patterns match from the project root, and exit 2 when a pattern matches no file.
 - [x] **CLI-029**: Where index.yaml sets settings.base, when lidc check is run with neither --base nor --no-base, and with no --only that leaves out lost-links, it shall add the lost-links findings against that revision, and exit 2 when it names no commit.
 - [x] **CLI-030**: When lidc check is given --results or --base, it shall use them instead of settings.results or settings.base.
+- [x] **CLI-031**: If lidc fix --apply cannot write a fix, then it shall exit 2 with an error naming that fix and every fix written before it.

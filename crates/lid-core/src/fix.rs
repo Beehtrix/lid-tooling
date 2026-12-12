@@ -117,14 +117,70 @@ pub fn fixes(repo: &LidRepo, findings: &[Finding]) -> Vec<Fix> {
     out
 }
 
+/// A fix that could not be written, and the fixes written before it, which
+/// stay written: each fix is its own atomic file write.
+#[derive(Debug)]
+pub struct ApplyError {
+    /// The fixes that were written, in order.
+    pub written: Vec<Fix>,
+    /// The fix whose write failed.
+    pub failed: Fix,
+    /// How many fixes there were to write.
+    pub planned: usize,
+    pub source: EditError,
+}
+
+impl Fix {
+    /// `Mark AUTH-001 implemented at docs/intent/auth/auth-specs.md:3`.
+    fn located(&self) -> String {
+        format!(
+            "{} at {}:{}",
+            self.title(),
+            self.path.to_string_lossy().replace('\\', "/"),
+            self.line
+        )
+    }
+}
+
+impl std::fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} failed after {} of {} fixes were written",
+            self.failed.located(),
+            self.written.len(),
+            self.planned
+        )?;
+        if !self.written.is_empty() {
+            let written: Vec<String> = self.written.iter().map(Fix::located).collect();
+            write!(f, " ({})", written.join(", "))?;
+        }
+        // The cause last, so `lidc` does not print it twice.
+        write!(f, ": {}", self.source)
+    }
+}
+
+impl std::error::Error for ApplyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
 /// Write `fixes` to their specs files, in order.
 ///
 /// # Errors
-/// The first [`EditError`] from writing a fix; the fixes before it stay
-/// written.
-pub fn apply(repo: &LidRepo, fixes: &[Fix]) -> Result<(), EditError> {
-    for fix in fixes {
-        edit::set_spec_status(repo, &fix.spec, fix.to)?;
+/// An [`ApplyError`] for the first fix that could not be written, naming the
+/// fixes before it, which stay written.
+pub fn apply(repo: &LidRepo, fixes: &[Fix]) -> Result<(), Box<ApplyError>> {
+    for (i, fix) in fixes.iter().enumerate() {
+        if let Err(source) = edit::set_spec_status(repo, &fix.spec, fix.to) {
+            return Err(Box::new(ApplyError {
+                written: fixes[..i].to_vec(),
+                failed: fix.clone(),
+                planned: fixes.len(),
+                source,
+            }));
+        }
     }
     Ok(())
 }
