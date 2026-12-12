@@ -185,9 +185,12 @@ async fn read_tools_return_their_documented_fields() {
         json!({"project_root": root, "spec_id": "auth-001"}),
     )
     .await;
-    assert_eq!(refs.as_array().unwrap().len(), 1, "{refs}");
-    assert_eq!(refs[0]["kind"], "test");
-    assert_eq!(refs[0]["line"], 1);
+    assert_eq!(refs["id"], "AUTH-001");
+    assert_eq!(refs["defined"], true);
+    let citations = &refs["citations"];
+    assert_eq!(citations.as_array().unwrap().len(), 1, "{refs}");
+    assert_eq!(citations[0]["kind"], "test");
+    assert_eq!(citations[0]["line"], 1);
 
     let hits = ok(
         &c,

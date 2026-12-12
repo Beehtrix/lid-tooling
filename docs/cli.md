@@ -317,7 +317,7 @@ Lists spec lines with their file and line. Every filter given must match; with n
 | Option | Meaning |
 |---|---|
 | `ID…` | Only these IDs. Each must be defined somewhere; an undefined ID is an error (exit 2). |
-| `--segment S` | Only the specs in the segment's `<S>-specs.md`. An unknown segment is an error. |
+| `--segment S` | Only the specs in the segment's `<S>-specs.md`. An unknown segment, or one with no specs file, is an error. |
 | `--prefix P` | Only IDs whose whole prefix is `P`: `TASK` matches `TASK-001`, not `TASK-TRACKER-001`. |
 | `--status` | Only specs with this status. Any other value is an error. |
 | `--no-text` | Leave out each spec's text. |
@@ -338,7 +338,7 @@ Prints the ID `lid_add_spec` would assign next in the segment, for example `TASK
 lidc refs <ID>… [--kind code|test|spec|other]
 ```
 
-Lists every citation of the given spec IDs: `@spec` comments and JSON `spec_ids` entries, with the same exclusions as `lidc check` (string literals, nested LID projects, ignored files). IDs are case-insensitive. Text output groups the citations by ID as `kind  file:line`. `--json` prints an array of `{id, file, line, kind, defined}`. `defined` is `false` for an ID that no spec file defines; those of its citations with kind `code` or `test` are exactly what `reverse-orphan` reports. A string that is not a valid spec ID is an error.
+Lists every citation of the given spec IDs: `@spec` comments and JSON `spec_ids` entries, with the same exclusions as `lidc check` (string literals, nested LID projects, ignored files). IDs are case-insensitive. Text output groups the citations by ID as `kind  file:line`. `--json` prints an array with one `{id, defined, citations}` object per ID given, each citation `{file, line, kind}`; it is the result of the `lid_find_spec_references` MCP tool for that ID. `defined` is `false` for an ID that no spec file defines; those of its citations with kind `code` or `test` are exactly what `reverse-orphan` reports. An undefined ID and a defined one nothing cites (`citations: []`) are told apart. A string that is not a valid spec ID is an error.
 
 ## lidc explain
 

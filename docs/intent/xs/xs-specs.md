@@ -12,7 +12,7 @@ prefix: XS
 - [x] **XS-004**: The lid-lsp server shall publish every located lid-core finding as a diagnostic on its file.
 - [x] **XS-005**: The lidc --json specs output shall equal lid_list_specs for the same segment, status and prefix filters.
 - [x] **XS-006**: The lidc --json next-id output shall equal lid_next_spec_id for every segment.
-- [x] **XS-007**: The lidc --json refs output shall list the same citations as lid_find_spec_references for every spec ID.
+- [x] **XS-007**: The lidc --json refs output shall give, for every spec ID, the same answer as lid_find_spec_references: whether the ID is defined, and its citations.
 - [x] **XS-008**: When a spec ID is defined twice, lidc --json check, lid_check and lid-lsp shall each give the duplicate finding the first definition as a related location.
 - [x] **XS-009**: Where index.yaml sets settings.checks or settings.baseline, lidc check, lid_check and lid-lsp shall report the same findings: those of the listed checks that the baseline does not record.
 - [x] **XS-010**: The lidc --json check and lid_check outputs shall give every finding path relative to the project root, `/`-separated.

@@ -347,17 +347,9 @@ fn real_projects_load_and_every_surface_agrees() {
                 "lid_find_spec_references",
                 &json!({"project_root": root, "spec_id": id}),
             );
-            let cli_entries: Vec<Value> = cli_v
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|e| json!({"file": e["file"], "line": e["line"], "kind": e["kind"]}))
-                        .collect()
-                })
-                .unwrap_or_default();
             q(
                 format!("refs {id}"),
-                r.json() == Value::Array(cli_entries),
+                Value::Array(vec![r.json()]) == cli_v,
                 &mut hard,
             );
         }

@@ -652,7 +652,7 @@ fn mcp_write_then_external_edit_is_seen() {
             &json!({"project_root": dir.path(), "spec_id": "TASK-003"}),
         )
         .json();
-    assert_eq!(refs.as_array().unwrap().len(), 1, "{refs}");
+    assert_eq!(refs["citations"].as_array().unwrap().len(), 1, "{refs}");
 }
 
 // @spec MCP-060
@@ -854,13 +854,15 @@ fn cli_refs_reports_kinds_and_skips_false_citations() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| {
-            (
-                e["id"].as_str().unwrap().to_owned(),
-                e["file"].as_str().unwrap().to_owned(),
-                e["kind"].as_str().unwrap().to_owned(),
-                e["defined"].as_bool().unwrap(),
-            )
+        .flat_map(|e| {
+            e["citations"].as_array().unwrap().iter().map(|c| {
+                (
+                    e["id"].as_str().unwrap().to_owned(),
+                    c["file"].as_str().unwrap().to_owned(),
+                    c["kind"].as_str().unwrap().to_owned(),
+                    e["defined"].as_bool().unwrap(),
+                )
+            })
         })
         .collect();
     assert_eq!(
@@ -885,23 +887,73 @@ fn cli_refs_reports_kinds_and_skips_false_citations() {
         String::from_utf8_lossy(&out.stdout)
     );
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let got: Vec<(&str, &str, &str, bool)> = v
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            (
-                e["id"].as_str().unwrap(),
-                e["file"].as_str().unwrap(),
-                e["kind"].as_str().unwrap(),
-                e["defined"].as_bool().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(got, [("TASK-001", "tests/t.rs", "test", true)]);
+    assert_eq!(
+        v,
+        json!([{
+            "id": "TASK-001",
+            "defined": true,
+            "citations": [{"file": "tests/t.rs", "line": 1, "kind": "test"}],
+        }])
+    );
     assert_eq!(
         cli::run(&["--root", root, "refs", "nope"]).status.code(),
         Some(2)
+    );
+}
+
+// @spec MCP-073
+// @spec XS-007
+#[test]
+fn refs_tell_an_undefined_id_from_an_uncited_one() {
+    let dir = tempfile::tempdir().unwrap();
+    adversarial(dir.path());
+    let root = dir.path().to_str().unwrap();
+    let out = cli::run(&["--root", root, "--json", "refs", "TASK-001", "TASK-404"]);
+    assert!(out.status.success());
+    let cli_v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        cli_v,
+        json!([
+            {"id": "TASK-001", "defined": true, "citations": []},
+            {"id": "TASK-404", "defined": false, "citations": []},
+        ])
+    );
+    let mut m = Mcp::start();
+    for (i, id) in ["TASK-001", "TASK-404"].into_iter().enumerate() {
+        let r = m.call(
+            "lid_find_spec_references",
+            &json!({"project_root": root, "spec_id": id}),
+        );
+        assert_eq!(r.json(), cli_v[i], "{id}");
+    }
+}
+
+// @spec MCP-074
+#[test]
+fn listing_the_specs_of_a_segment_without_a_specs_file_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    adversarial(dir.path());
+    let task_specs = dir.path().join("docs/intent/task/task-specs.md");
+    assert!(task_specs.exists());
+    fs::remove_file(task_specs).unwrap();
+    let root = dir.path().to_str().unwrap();
+    let out = cli::run(&["--root", root, "--json", "specs", "--segment", "task"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("segment 'task' has no specs file"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let mut m = Mcp::start();
+    let r = m.call(
+        "lid_list_specs",
+        &json!({"project_root": root, "segment_id": "task"}),
+    );
+    assert!(r.failed(), "{}", r.text);
+    assert!(
+        r.text.contains("segment 'task' has no specs file"),
+        "{}",
+        r.text
     );
 }
 

@@ -139,7 +139,9 @@ impl LidRepo {
     ///
     /// # Errors
     /// [`QueryError::UnknownSegment`] when the segment is not in the index,
-    /// and [`QueryError::UnknownSpec`] when one of `query.ids` is not defined.
+    /// [`QueryError::NoSpecsFile`] when it has no `<segment>-specs.md`, so a
+    /// missing file is not mistaken for one with no matching specs, and
+    /// [`QueryError::UnknownSpec`] when one of `query.ids` is not defined.
     pub fn specs_matching(&self, query: &SpecQuery) -> Result<Vec<SpecHit<'_>>, QueryError> {
         let files: Vec<&SpecFile> = match query.segment.as_deref() {
             None => self.specs.iter().collect(),
@@ -147,7 +149,10 @@ impl LidRepo {
                 if !self.has_segment(seg) {
                     return Err(QueryError::UnknownSegment(seg.to_owned()));
                 }
-                self.segment_spec_file(seg).into_iter().collect()
+                let file = self
+                    .segment_spec_file(seg)
+                    .ok_or_else(|| QueryError::NoSpecsFile(seg.to_owned()))?;
+                vec![file]
             }
         };
         if let Some(missing) = query.ids.iter().find(|id| !self.is_defined(id)) {

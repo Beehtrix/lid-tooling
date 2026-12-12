@@ -99,6 +99,11 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   all-digit segment (`core-040`) or starts with the file's prefix (`CORE-ABC` in a `CORE` file). Task items such as
   `- [ ] **e2e-tests**: …` or `- [ ] **TODO-NEXT**: …` no longer fail `spec-id-format`, while `**CORE-ABC**` is
   reported however the line is written; the documentation said both and lid-core and the reference model disagreed.
+- **Breaking for JSON consumers:** `lidc refs --json` prints one `{id, defined, citations}` object per ID, and
+  `lid_find_spec_references` returns that object for its ID, so an undefined ID and a defined one nothing cites no
+  longer both answer `[]`. `lidc specs --segment` and `lid_list_specs` with `segment_id` fail for a registered segment
+  with no specs file, as `lidc next-id` does, instead of listing nothing; MCP reports it as `segment 'x' has no specs
+  file` rather than `segment not found`.
 - **Breaking for MCP clients:** every `file` and `path` lid-mcp returns (`lid_list_specs`, `lid_find_spec_references`,
   `lid_next_spec_id`, `lid_get_segment`'s `decision_docs`, `lid_search`, `lid_list_decisions`) is relative to the project
   root and `/`-separated, as the `lidc` query commands already gave them, and so is `lidc decisions --json`'s `path`.

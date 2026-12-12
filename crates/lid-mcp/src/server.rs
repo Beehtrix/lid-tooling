@@ -167,7 +167,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "List the spec lines in the project, with file, line, status and text. Optionally filter by owning segment, status, ID prefix or a list of IDs; set `include_text` to false for a compact list."
+        description = "List the spec lines in the project, with file, line, status and text. Optionally filter by owning segment, status, ID prefix or a list of IDs; set `include_text` to false for a compact list. A segment with no specs file is an error, not an empty list."
     )]
     async fn lid_list_specs(
         &self,
@@ -179,7 +179,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "Find all source-code locations that cite a spec ID via `@spec SPEC-ID` or a `spec_ids` entry in a JSON file."
+        description = "Find all source-code locations that cite a spec ID via `@spec SPEC-ID` or a `spec_ids` entry in a JSON file. Returns `{id, defined, citations}`; `defined` is false when no spec file defines the ID, so a typo is not mistaken for a spec nothing cites."
     )]
     async fn lid_find_spec_references(
         &self,

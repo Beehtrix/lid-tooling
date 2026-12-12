@@ -57,3 +57,5 @@ prefix: MCP
 - [x] **MCP-070**: If a write tool would scaffold the docs/intent/ tree in a schema_version 1 project, then it shall fail and leave the project unchanged.
 - [x] **MCP-071**: When lid_check is called without results or base, it shall use the project's settings.results and settings.base, unless checks leaves out proven-coverage or lost-links; results [] or base "" shall use none.
 - [x] **MCP-072**: If the docs/arrows/index.yaml a tool finds does not load, then the server shall return an error result that says the index is invalid and gives the load error, not that the directory is not a LID project.
+- [x] **MCP-073**: The lid_find_spec_references tool shall say whether a spec file defines the spec ID, so an undefined ID is told apart from a defined one nothing cites.
+- [x] **MCP-074**: If lid_list_specs is filtered by a registered segment that has no specs file, then the server shall return an error result saying so, not an empty list.

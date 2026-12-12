@@ -85,10 +85,10 @@ fn next_id_prints_only_the_id() {
 #[test]
 fn refs_groups_by_id_and_validates_ids() {
     let v = json(&["refs", "AUTH-001"]);
-    for e in v.as_array().unwrap() {
-        assert_eq!(e["id"], "AUTH-001");
-        assert_eq!(e["defined"], true);
-    }
+    let entries = v.as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{v}");
+    assert_eq!(entries[0]["id"], "AUTH-001");
+    assert_eq!(entries[0]["defined"], true);
     lidc(&["refs", "AUTH-001"])
         .success()
         .stdout(contains("AUTH-001"));

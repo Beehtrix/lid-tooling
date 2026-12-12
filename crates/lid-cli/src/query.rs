@@ -188,10 +188,11 @@ pub fn cmd_refs(root: Option<&Path>, as_json: bool, args: &RefsArgs) -> Result<E
             .filter(|c| args.kind.as_deref().is_none_or(|k| c.kind.as_str() == k))
             .collect();
         if as_json {
-            entries.extend(refs.iter().map(|c| {
-                json!({"id": id.as_str(), "file": rel(&repo, &c.file), "line": c.line,
-                       "kind": c.kind.as_str(), "defined": defined})
-            }));
+            let citations: Vec<Value> = refs
+                .iter()
+                .map(|c| json!({"file": rel(&repo, &c.file), "line": c.line, "kind": c.kind.as_str()}))
+                .collect();
+            entries.push(json!({"id": id.as_str(), "defined": defined, "citations": citations}));
             continue;
         }
         let note = if defined {

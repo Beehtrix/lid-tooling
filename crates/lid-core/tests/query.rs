@@ -141,6 +141,19 @@ fn unknown_segment_is_an_error() {
 }
 
 #[test]
+fn a_segment_without_a_specs_file_is_an_error_not_an_empty_answer() {
+    let (_d, repo) = project();
+    let q = SpecQuery {
+        segment: Some("report".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        repo.specs_matching(&q).unwrap_err(),
+        QueryError::NoSpecsFile("report".into())
+    );
+}
+
+#[test]
 fn references_skip_raw_strings_and_report_both_kinds() {
     let (_d, repo) = project();
     let refs = repo.references(&[id("TASK-001")]);

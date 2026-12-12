@@ -14,6 +14,15 @@ pub struct FindRefsInput {
     pub spec_id: String,
 }
 
+/// The spec's citations, and whether any spec file defines it, so an
+/// undefined ID is not mistaken for one nothing cites.
+#[derive(Debug, Serialize)]
+struct References {
+    id: String,
+    defined: bool,
+    citations: Vec<CitationEntry>,
+}
+
 #[derive(Debug, Serialize)]
 struct CitationEntry {
     file: String,
@@ -32,7 +41,7 @@ pub async fn lid_find_spec_references(
     let id = SpecId::parse(&input.spec_id.to_uppercase())
         .map_err(|_| McpToolError::InvalidSpecId(input.spec_id.clone()))?;
 
-    let refs: Vec<CitationEntry> = repo
+    let citations: Vec<CitationEntry> = repo
         .references(std::slice::from_ref(&id))
         .into_iter()
         .map(|c| CitationEntry {
@@ -42,5 +51,10 @@ pub async fn lid_find_spec_references(
         })
         .collect();
 
-    serde_json::to_string_pretty(&refs).map_err(|e| ErrorData::internal_error(e.to_string(), None))
+    let out = References {
+        defined: repo.is_defined(&id),
+        id: id.to_string(),
+        citations,
+    };
+    serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
 }

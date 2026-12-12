@@ -108,14 +108,8 @@ proptest! {
             prop_assert_eq!(code, Some(0));
             let r = m.call("lid_find_spec_references", &json!({"project_root": root, "spec_id": id}));
             prop_assert!(!r.failed(), "{}", r.text);
-            // lidc adds `id` and `defined` to each entry.
-            let cli_entries: Vec<Value> = cli_v
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| json!({"file": e["file"], "line": e["line"], "kind": e["kind"]}))
-                .collect();
-            prop_assert_eq!(r.json(), Value::Array(cli_entries), "{}", id);
+            // lidc answers for every ID given, in one array.
+            prop_assert_eq!(Value::Array(vec![r.json()]), cli_v, "{}", id);
         }
     }
 
