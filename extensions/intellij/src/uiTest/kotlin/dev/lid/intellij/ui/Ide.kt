@@ -62,7 +62,7 @@ object Ide {
         waitFor(what, timeout) { if (probe()) true else null }
     }
 
-    /** Wait for the project to be open and indexed. */
+    /** Wait for the project to be open and indexed, and check it is this run's copy of the fixture. */
     fun awaitProject() {
         waitUntil("project open and smart", Duration.ofMinutes(5)) {
             robot.callJs<Boolean>(
@@ -72,6 +72,10 @@ object Ide {
                     !com.intellij.openapi.project.DumbService.isDumb(ps[0])
                 """.trimIndent(),
             )
+        }
+        val open = File(js("String(project.getBasePath());")).canonicalFile
+        check(open == projectDir.canonicalFile) {
+            "the IDE on the robot port has $open open, not $projectDir: is another IDE running?"
         }
     }
 

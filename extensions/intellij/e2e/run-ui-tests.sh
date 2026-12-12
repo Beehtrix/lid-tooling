@@ -5,6 +5,15 @@
 # <repo>/target/debug). On Linux without a display, run under xvfb-run.
 set -euo pipefail
 
+# The tests reach the IDE on fixed ports: another IDE already on them (a
+# leftover run, another checkout's) would be the one driven.
+for port in 8082 9222; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "port $port is already in use; close the other IDE (or whatever holds it) first"
+    exit 1
+  fi
+done
+
 here="$(cd "$(dirname "$0")/.." && pwd)"
 fixture="$here/../test-fixtures/lid-project"
 project="$(mktemp -d "${TMPDIR:-/tmp}/lid-ij-XXXXXX")"
@@ -18,8 +27,9 @@ ide=$!
 cleanup() {
   pkill -P "$ide" 2>/dev/null || true
   kill "$ide" 2>/dev/null || true
-  # The IDE runs as a grandchild of Gradle.
-  pkill -f "idea.paths.selector.*runIdeForUiTests|robot-server.port=8082" 2>/dev/null || true
+  # The IDE runs as a grandchild of Gradle. This run's processes, and no
+  # other IDE's, have its project copy on their command line.
+  pkill -f -- "$project" 2>/dev/null || true
 }
 trap cleanup EXIT
 
