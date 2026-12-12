@@ -4,7 +4,10 @@
 //!
 //! * `diagnostics_for_buffer` — source / test files. Flags reverse
 //!   orphans: citations (`@spec SPEC-ID`, or a `spec_ids` entry in a JSON
-//!   file) whose ID isn't defined in any spec file.
+//!   file) whose ID isn't defined in any spec file. It also adds a hint,
+//!   code `dropped-citation`, on text that looks like a citation but is not
+//!   read as one (`find_dropped_citations`): an `@spec` hidden by a stray
+//!   backtick, a `spec_ids` entry that is not a valid ID or not a string.
 //!
 //! * `diagnostics_for_spec_buffer` — `*-specs.md` files. Flags coverage
 //!   gaps (`[x]` spec with no citation in a test) and status
@@ -26,9 +29,15 @@ use super::workspace_diagnostics::finding_to_diagnostic;
 use lid_core::checks::{Finding, coverage, reverse_orphan, spec_status_counts};
 use lid_core::model::{CitationKind, SpecStatus};
 use lid_core::parse::markdown::spec_line_matches;
-use lid_core::parse::source::{PathClassifier, find_citations_in_text, would_scan};
+use lid_core::parse::source::{
+    PathClassifier, find_citations_in_text, find_dropped_citations, would_scan,
+};
 use lid_core::{LidRepo, SpecId};
-use tower_lsp::lsp_types::{Diagnostic, Range};
+use tower_lsp::lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Range};
+
+/// Diagnostic code of the hint on citation-looking text that is not read
+/// as a citation. Not a check: `lidc check` has no counterpart.
+pub const DROPPED_CITATION_CODE: &str = "dropped-citation";
 
 /// `findings` as diagnostics over their ranges, less those of checks the
 /// project's settings do not run and those its baseline records.
@@ -61,13 +70,14 @@ fn to_diagnostics(repo: &LidRepo, findings: Vec<(Finding, Range)>) -> Vec<Diagno
 }
 
 /// Compute diagnostics for the buffer `text` of the file at `path` against
-/// the repository's known spec IDs.
+/// the repository's known spec IDs, plus a hint on each piece of
+/// citation-looking text that is not read as a citation.
 ///
 /// Empty result when the buffer has no citations, every cited ID is
 /// defined, the file is not code or a test (a `@spec` mention in
 /// documentation is an example, as `lid-core` treats it), or the
 /// workspace scan leaves the file out (a nested LID project, a hidden or
-/// ignored path).
+/// ignored path), or, for the hints, nothing citation-like is dropped.
 #[must_use]
 pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Diagnostic> {
     if !would_scan(&repo.root, &repo.root.join(path)) {
@@ -101,7 +111,22 @@ pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Di
             byte_range_to_lsp_range(line_num, line, &c.byte_range),
         ));
     }
-    to_diagnostics(repo, out)
+    let mut diagnostics = to_diagnostics(repo, out);
+    for d in find_dropped_citations(path, text) {
+        let Some(line) = lines.get(d.line) else {
+            continue;
+        };
+        let line_num = u32::try_from(d.line).unwrap_or(u32::MAX);
+        diagnostics.push(Diagnostic {
+            range: byte_range_to_lsp_range(line_num, line, &d.byte_range),
+            severity: Some(DiagnosticSeverity::HINT),
+            code: Some(NumberOrString::String(DROPPED_CITATION_CODE.into())),
+            source: Some(env!("CARGO_PKG_NAME").to_owned()),
+            message: d.reason.message().to_owned(),
+            ..Diagnostic::default()
+        });
+    }
+    diagnostics
 }
 
 /// Compute diagnostics for the buffer `text` of the spec file (`*-specs.md`)
@@ -209,6 +234,33 @@ mod tests {
         let diags = diagnostics_for_buffer(&repo, path, "# @spec NOPE-001\n");
         assert_eq!(diags.len(), 1, "got {diags:?}");
         assert!(diags[0].message.contains("NOPE-001"));
+    }
+
+    #[test]
+    fn dropped_citation_looking_text_yields_a_hint() {
+        let repo = repo_with_spec("AUTH-001");
+        let diags = diagnostics_for_buffer(
+            &repo,
+            Path::new("src/x.rs"),
+            "// don't use ` here; @spec AUTH-001 (see `x`)\n/// write `@spec AUTH-001`\n",
+        );
+        assert_eq!(diags.len(), 1, "got {diags:?}");
+        assert_eq!(diags[0].severity, Some(DiagnosticSeverity::HINT));
+        assert_eq!(
+            diags[0].code,
+            Some(NumberOrString::String("dropped-citation".into()))
+        );
+        assert_eq!(
+            (diags[0].range.start.character, diags[0].range.end.character),
+            (21, 35)
+        );
+        let diags = diagnostics_for_buffer(
+            &repo,
+            Path::new("evals/evals.json"),
+            "{\"spec_ids\": [\"AUTH-001\", \"auth-002\"]}\n",
+        );
+        assert_eq!(diags.len(), 1, "got {diags:?}");
+        assert!(diags[0].message.contains("not a valid spec ID"));
     }
 
     #[test]

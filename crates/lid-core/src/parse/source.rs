@@ -414,6 +414,152 @@ pub fn find_spec_ids_citations(text: &str) -> Vec<TextCitation> {
     out
 }
 
+/// Text that looks like a citation but is not read as one, for an editor
+/// hint. Returned by [`find_dropped_citations`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedCitation {
+    /// 0-based index into `text.lines()`.
+    pub line: usize,
+    /// Byte offsets within that line of the dropped text.
+    pub byte_range: std::ops::Range<usize>,
+    pub reason: DropReason,
+}
+
+/// Why a [`DroppedCitation`] is not a citation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropReason {
+    /// An `@spec` list in a comment, inside a code span whose text starts
+    /// or ends with whitespace: the sign of a stray backtick paired with a
+    /// later one, rather than an example such as `` `@spec AUTH-001` ``.
+    StrayCodeSpan,
+    /// A string in a `spec_ids` array that is not a valid spec ID.
+    InvalidSpecIdsEntry,
+    /// The first element of a `spec_ids` array that is not a string: it
+    /// ends the array, so later entries are not read.
+    SpecIdsListEnded,
+}
+
+impl DropReason {
+    /// A one-line explanation for the hint.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::StrayCodeSpan => {
+                "this `@spec` is inside a code span (between backticks), so it is not a citation; check for a stray backtick"
+            }
+            Self::InvalidSpecIdsEntry => {
+                "this `spec_ids` entry is not a valid spec ID, so it is not a citation"
+            }
+            Self::SpecIdsListEnded => {
+                "this `spec_ids` element is not a string, so it ends the list: later entries are not citations"
+            }
+        }
+    }
+}
+
+/// Citation-looking text in `text`, the content of the file at `path`,
+/// that [`find_citations_in_text`] does not read as a citation, sorted by
+/// line: an `@spec` hidden by a [stray code span](DropReason::StrayCodeSpan)
+/// in a source file, and in a JSON file the `spec_ids` elements that are
+/// [skipped](DropReason::InvalidSpecIdsEntry) or
+/// [end the list](DropReason::SpecIdsListEnded).
+///
+/// An `@spec` in a code span that does not start or end with whitespace is
+/// an example of the syntax and is not reported.
+#[must_use]
+pub fn find_dropped_citations(path: &Path, text: &str) -> Vec<DroppedCitation> {
+    if is_json(path) {
+        return dropped_spec_ids(text);
+    }
+    let Some(syntax) = comment_syntax_for(path) else {
+        return Vec::new();
+    };
+    let mut carry = Carry::Code;
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        // The state must advance on every line.
+        let segments = comment_segments(line, comment_start_carried(line, syntax, &mut carry));
+        if !line.contains("@spec") {
+            continue;
+        }
+        let stray: Vec<std::ops::Range<usize>> = segments
+            .iter()
+            .flat_map(|seg| {
+                code_spans(&line[seg.clone()])
+                    .into_iter()
+                    .map(move |r| r.start + seg.start..r.end + seg.start)
+            })
+            .filter(|r| {
+                let body = &line[r.clone()];
+                body.starts_with(char::is_whitespace) || body.ends_with(char::is_whitespace)
+            })
+            .collect();
+        for list in find_citation_lists_in_line(line) {
+            let Some(last) = list.ids.last() else {
+                continue;
+            };
+            let at = list.keyword.start;
+            if segments.iter().any(|s| s.contains(&at)) && stray.iter().any(|r| r.contains(&at)) {
+                out.push(DroppedCitation {
+                    line: n,
+                    byte_range: at..last.byte_range.end,
+                    reason: DropReason::StrayCodeSpan,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The `spec_ids` elements of the JSON `text` that are not citations.
+fn dropped_spec_ids(text: &str) -> Vec<DroppedCitation> {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let at = |range: std::ops::Range<usize>, reason| {
+        // `line_starts[0]` is 0, so at least one start is <= `range.start`.
+        let line = line_starts.partition_point(|&s| s <= range.start) - 1;
+        let offset = line_starts[line];
+        DroppedCitation {
+            line,
+            byte_range: range.start - offset..range.end - offset,
+            reason,
+        }
+    };
+    let mut out = Vec::new();
+    for caps in SPEC_IDS_RE.captures_iter(text) {
+        let (Some(key), Some(list)) = (caps.get(0), caps.name("list")) else {
+            continue;
+        };
+        if text[..key.start()].ends_with('\\') {
+            continue;
+        }
+        for element in JSON_STRING_RE.captures_iter(list.as_str()) {
+            let (Some(whole), Some(body)) = (element.get(0), element.name("body")) else {
+                continue;
+            };
+            if SpecId::parse(body.as_str()).is_err() {
+                out.push(at(
+                    list.start() + whole.start()..list.start() + whole.end(),
+                    DropReason::InvalidSpecIdsEntry,
+                ));
+            }
+        }
+        // `]` closes the array; anything else that ends the run is an
+        // element that is not a complete string.
+        let rest = &text[list.end()..];
+        let start = list.end() + (rest.len() - rest.trim_start().len());
+        let tail = &text[start..];
+        let len = tail
+            .find(|c: char| c == ',' || c == ']' || c.is_whitespace())
+            .unwrap_or(tail.len());
+        if len > 0 && !tail.starts_with(']') {
+            out.push(at(start..start + len, DropReason::SpecIdsListEnded));
+        }
+    }
+    out
+}
+
 /// Whether the file at `path` is JSON, which cites with `spec_ids` rather
 /// than `@spec`. The extension is compared case-sensitively.
 #[must_use]
@@ -586,12 +732,7 @@ fn citation_lists_carried(
     if lists.is_empty() {
         return lists;
     }
-    let segments: Vec<std::ops::Range<usize>> = (parts.lead > 0)
-        .then_some(0..parts.lead)
-        .into_iter()
-        .chain(parts.blocks)
-        .chain(parts.tail.map(|t| t..line.len()))
-        .collect();
+    let segments = comment_segments(line, parts);
     let spans: Vec<std::ops::Range<usize>> = segments
         .iter()
         .flat_map(|seg| {
@@ -606,6 +747,16 @@ fn citation_lists_carried(
         // Prose about the syntax, as in a doc comment that says
         // "write `@spec AUTH-001`", is an example, not a citation.
         .filter(|l| !spans.iter().any(|r| r.contains(&l.keyword.start)))
+        .collect()
+}
+
+/// The byte ranges of `line` that are comment, from its [`CommentParts`].
+fn comment_segments(line: &str, parts: CommentParts) -> Vec<std::ops::Range<usize>> {
+    (parts.lead > 0)
+        .then_some(0..parts.lead)
+        .into_iter()
+        .chain(parts.blocks)
+        .chain(parts.tail.map(|t| t..line.len()))
         .collect()
 }
 
@@ -3144,6 +3295,67 @@ mod multi_line_tests {
         assert_eq!(
             cited("a.kt", "val c = \"\"\"q\"\"\"\n// @spec A-001\n"),
             [(1, "A-001".to_owned())]
+        );
+    }
+
+    fn dropped(path: &str, text: &str) -> Vec<(usize, String, DropReason)> {
+        find_dropped_citations(Path::new(path), text)
+            .into_iter()
+            .map(|d| {
+                let line = text.lines().nth(d.line).unwrap();
+                (d.line, line[d.byte_range].to_owned(), d.reason)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_at_spec_hidden_by_a_stray_backtick_is_reported() {
+        let text = "// don't use ` here; @spec A-1, A-2 (see `x`)\n";
+        assert_eq!(cited("a.rs", text), Vec::<(usize, String)>::new());
+        assert_eq!(
+            dropped("a.rs", text),
+            [(0, "@spec A-1, A-2".to_owned(), DropReason::StrayCodeSpan)]
+        );
+    }
+
+    #[test]
+    fn an_at_spec_example_in_a_code_span_is_not_reported() {
+        for text in [
+            "/// write `@spec AUTH-001` above the test\n",
+            "/// e.g. `// @spec AUTH-001, AUTH-002`\n",
+            "s = \"` x @spec A-1 `\"\n",
+            "// @spec A-1 and `code`\n",
+        ] {
+            assert_eq!(
+                dropped("a.rs", text),
+                Vec::<(usize, String, DropReason)>::new(),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            dropped("notes.md", "` x @spec A-1 `\n"),
+            Vec::<(usize, String, DropReason)>::new()
+        );
+    }
+
+    #[test]
+    fn skipped_and_list_ending_spec_ids_elements_are_reported() {
+        let text = "{\"spec_ids\": [\"A-1\", \"todo\", \"a-2\",\n  7, \"B-2\"]}\n";
+        assert_eq!(
+            dropped("evals.json", text),
+            [
+                (0, "\"todo\"".to_owned(), DropReason::InvalidSpecIdsEntry),
+                (0, "\"a-2\"".to_owned(), DropReason::InvalidSpecIdsEntry),
+                (1, "7".to_owned(), DropReason::SpecIdsListEnded),
+            ]
+        );
+        assert_eq!(
+            dropped("evals.json", "{\"spec_ids\": [\"A-1\", \"B-2\"]}"),
+            Vec::<(usize, String, DropReason)>::new()
+        );
+        assert_eq!(
+            dropped("evals.json", "{\"spec_ids\": []}"),
+            Vec::<(usize, String, DropReason)>::new()
         );
     }
 }

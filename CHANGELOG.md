@@ -66,6 +66,12 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `--write-baseline FILE` records the current ones, so a project with existing findings can turn the gate on and
   fix them over time. A finding that moves to another line, or whose message is reworded (except an `ears-lint` one),
   stays baselined. `lid_check` takes the same file as `baseline`.
+  fix them over time. A finding that moves to another line, or whose message is reworded, stays baselined. `lid_check` takes the same file as
+  `baseline`.
+- `lid-lsp` shows a `dropped-citation` hint on text in an open file that looks like a citation but is not read as
+  one: an `@spec` hidden in a code span by a stray backtick (one whose span text starts or ends with a space), and a
+  `spec_ids` entry that is not a valid ID or not a string, which also ends the list. Before, the only sign was the
+  spec showing as uncovered.
 
 ### Changed
 
