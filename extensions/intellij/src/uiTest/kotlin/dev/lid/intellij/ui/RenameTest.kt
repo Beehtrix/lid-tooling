@@ -169,17 +169,23 @@ class RenameTest {
 
     /**
      * Wait until the server has reloaded after the rename: src/Auth.java has
-     * its unknown-citation error on AUTH-998 again and none on [newId]. Until
-     * the reload, the renamed citation there is diagnosed as unknown.
+     * its unknown-citation error on AUTH-998 again and, if it cites [newId],
+     * none on that. Until the reload, the renamed citation there is diagnosed
+     * as unknown.
      */
     private fun awaitNoStaleErrors(newId: String, alsoClean: List<String>) {
         // Without the rename there is nothing stale to clear, so this would pass vacuously.
         assertTrue(filesContaining(newId).isNotEmpty(), "the rename to $newId did not happen")
+        val authCitesNewId = disk("src/Auth.java").contains(newId)
         open("src/Auth.java")
         waitUntil("AUTH-998 error and no error on $newId in src/Auth.java") {
             highlights("src/Auth.java").any { it.severity == "ERROR" && it.text.contains("AUTH-998") } &&
                 errors("src/Auth.java", newId).isEmpty()
         }
+        // The editor may still show the highlights from before it was closed,
+        // so the first clean sample can come before any new publish: hold it,
+        // so a stale publish that follows is seen.
+        if (authCitesNewId) holds("no error on $newId in src/Auth.java") { errors("src/Auth.java", newId).isEmpty() }
         // These files were opened after the reload, so the server's first
         // diagnostics for them already come from the reloaded repo. Hold the
         // condition for a few seconds so a late publish would still be seen.
