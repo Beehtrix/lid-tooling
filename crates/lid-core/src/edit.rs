@@ -331,9 +331,10 @@ pub fn add_spec(
 /// when one is given rather than at the end of the file.
 ///
 /// The segment must be registered in `index.yaml`, and the ID must start with
-/// the specs file's prefix: its declared `prefix:`, else its design doc's,
-/// else the prefix its existing specs use; a file with neither a declared
-/// prefix nor specs (or a new file) accepts the ID's own prefix. An ID below the file's
+/// the specs file's effective prefix, the one `lid_next_spec_id` uses: its
+/// declared `prefix:`, else its design doc's, else its folder's. A file with
+/// none of them (the flat layout) expects the prefix its existing specs use,
+/// and a new file accepts the ID's own prefix. An ID below the file's
 /// `next:` is added with a warning in the result.
 ///
 /// # Errors
@@ -369,25 +370,18 @@ pub fn add_spec_in(
         return Err(EditError::DuplicateSpec(spec_id.as_str().to_owned()));
     }
 
-    // The prefix an existing file's IDs use, as editors infer it for
-    // completion: its declared `prefix:`, else its design doc's, else the one
-    // its specs already use.
-    // A file with neither, or a new file, takes the ID's own prefix.
+    // An existing file's effective prefix, the one `lid_next_spec_id` and
+    // `spec-id-format` use: its declared `prefix:`, else its design doc's,
+    // else its folder's. Only a file with none of them (the flat layout)
+    // falls back to the prefix its specs already use. A new file takes the
+    // ID's own prefix.
     let (path, expected) = if let Some(sf) = repo.segment_spec_file(segment.as_str()) {
-        let ids: Vec<SpecId> = sf.specs.iter().map(|s| s.id.clone()).collect();
-        let declared = sf.prefix.as_deref().filter(|p| !p.trim().is_empty());
-        let expected = (declared.is_some() || !ids.is_empty())
-            .then(|| {
-                let design = repo.design_prefix(sf);
-                crate::spec_ids::infer_file_prefix(
-                    declared,
-                    design.as_deref(),
-                    &ids,
-                    &repo.root,
-                    &sf.path,
-                )
-            })
-            .flatten();
+        let expected = repo.effective_prefix(sf).or_else(|| {
+            let ids: Vec<SpecId> = sf.specs.iter().map(|s| s.id.clone()).collect();
+            (!ids.is_empty())
+                .then(|| crate::spec_ids::infer_file_prefix(None, None, &ids, &repo.root, &sf.path))
+                .flatten()
+        });
         (repo.root.join(&sf.path), expected)
     } else if repo.layout() == crate::repo::Layout::Flat {
         return Err(EditError::NeedsSchema2("creating a spec file"));
@@ -1708,6 +1702,43 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    // @spec CORE-038
+    #[test]
+    fn add_spec_requires_the_effective_prefix_of_an_empty_undeclared_file() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        std::fs::write(&path, "# auth specs\n").unwrap();
+        let repo = reload(&repo);
+        let err = add_spec(&repo, &seg("auth"), &spec("QUUX-001"), "x").unwrap_err();
+        assert!(
+            matches!(&err, EditError::PrefixMismatch { id, prefix } if id == "QUUX-001" && prefix == "AUTH"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# auth specs\n");
+        // What lid_next_spec_id offers is what lid_add_spec accepts.
+        let file = repo.segment_spec_file("auth").unwrap();
+        let next = repo.next_spec_id(file).unwrap();
+        add_spec(&repo, &seg("auth"), &next, "x").unwrap();
+    }
+
+    // @spec CORE-038
+    #[test]
+    fn add_spec_honours_a_design_doc_prefix() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        std::fs::write(&path, "# auth specs\n").unwrap();
+        let design = repo.root.join("docs/intent/auth/auth-design.md");
+        let text = std::fs::read_to_string(&design).unwrap();
+        std::fs::write(&design, format!("---\nprefix: LOGIN\n---\n{text}")).unwrap();
+        let repo = reload(&repo);
+        let err = add_spec(&repo, &seg("auth"), &spec("AUTH-001"), "x").unwrap_err();
+        assert!(
+            matches!(&err, EditError::PrefixMismatch { prefix, .. } if prefix == "LOGIN"),
+            "{err:?}"
+        );
+        add_spec(&repo, &seg("auth"), &spec("LOGIN-001"), "x").unwrap();
     }
 
     // @spec CORE-037

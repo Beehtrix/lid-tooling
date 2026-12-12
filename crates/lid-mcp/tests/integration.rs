@@ -1274,6 +1274,33 @@ async fn read_tools_refuse_dotdot_inside_project() {
     }
 }
 
+// @spec CORE-038
+#[tokio::test]
+async fn add_spec_accepts_what_next_spec_id_offers_and_not_a_foreign_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    let specs = dir.path().join("docs/intent/auth/auth-specs.md");
+    fs::write(&specs, "# auth specs\n").unwrap();
+    let registry = RepoRegistry::new();
+    let add = |id: &str| tools::write_spec::AddSpecInput {
+        project_root: root.clone(),
+        segment_id: "auth".to_owned(),
+        spec_id: id.to_owned(),
+        text: "The system shall do it.".to_owned(),
+        section: None,
+    };
+    let err = tools::write_spec::lid_add_spec(&registry, add("QUUX-001"))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("prefix AUTH"), "{}", err.message);
+    assert_eq!(fs::read_to_string(&specs).unwrap(), "# auth specs\n");
+    let next = next_auth_id(&registry, &root).await;
+    tools::write_spec::lid_add_spec(&registry, add(&next))
+        .await
+        .unwrap();
+}
+
 async fn next_auth_id(registry: &RepoRegistry, root: &str) -> String {
     let out = tools::next_id::lid_next_spec_id(
         registry,

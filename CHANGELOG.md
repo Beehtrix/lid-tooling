@@ -84,6 +84,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):
   no prefix could be found, the prefix is invalid or the numbers in use overflow, or the `next:` value cannot be applied.
+- `lid_add_spec` (and the editor's add-spec) checks a new ID against the specs file's effective prefix, the one
+  `lid_next_spec_id` and `spec-id-format` use: its `prefix:`, else its design doc's, else its folder's. A specs file
+  with no `prefix:` and no specs accepted any ID, which `spec-id-format` then flagged; an ID that `lid_next_spec_id`
+  offers is now always accepted.
 - `lid_add_spec` adds an explicit ID below the specs file's `next:` as before, to fill a gap on purpose, but now
   returns a `warning` that the number may be a deleted spec's ID (and the editor's banner says so). `next:` stays
   advisory and opt-in; nothing writes it for you.
