@@ -178,15 +178,37 @@ fn next_id_item(
 ) -> Option<CompletionItem> {
     let buffer_ids: Vec<SpecId> = spec_line_matches(text).map(|(_, m)| m.id).collect();
     let declared = frontmatter_prefix(text);
-    let prefix = infer_file_prefix(declared.as_deref(), &buffer_ids, &repo.root, path)?;
+    // Each way of finding no ID is logged at debug level: the completion is
+    // just empty, and the log is the only place to see why.
+    let Some(prefix) = infer_file_prefix(declared.as_deref(), &buffer_ids, &repo.root, path) else {
+        tracing::debug!(
+            ?path,
+            "no next spec ID: no usable `prefix:` frontmatter, ID in the file, or prefix from its path"
+        );
+        return None;
+    };
     let in_use = repo
         .specs
         .iter()
         .flat_map(|f| f.specs.iter().map(|s| &s.id))
         .chain(&buffer_ids);
+    let Some(next) = next_spec_id(&prefix, in_use) else {
+        tracing::debug!(
+            prefix,
+            "no next spec ID: the prefix is not valid or the highest number in use overflows"
+        );
+        return None;
+    };
     // The buffer's `next:` frontmatter, as lidc next-id and lid_next_spec_id
     // read it from disk: a deleted ID is not offered again.
-    let id = lid_core::spec_ids::at_least_recorded_next(next_spec_id(&prefix, in_use)?, text)?;
+    let Some(id) = lid_core::spec_ids::at_least_recorded_next(next.clone(), text) else {
+        tracing::debug!(
+            prefix,
+            next = %next,
+            "no next spec ID: it cannot be raised to the `next:` frontmatter value"
+        );
+        return None;
+    };
 
     let (new_text, format) = if snippet_support {
         (
