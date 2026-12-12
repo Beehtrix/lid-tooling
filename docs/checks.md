@@ -163,8 +163,10 @@ The exact form is in [Project layout](project-layout.md).
 
 #### Other `spec-id-format` findings
 
-- **Error:** a line in the exact form whose ID is not a valid spec ID, such as `**CORE-ABC**` with no digit. It is not
-  loaded either.
+- **Error:** a line in the exact form whose ID is not a valid spec ID, such as `**CORE-ABC**` with no digit in a `CORE`
+  file. It is not loaded either. A label that neither ends in an all-digit segment nor starts with the file's prefix,
+  such as `**TODO-NEXT**` or `**e2e-tests**`, is a task item, not a spec, and is not reported (see
+  [Spec lines](project-layout.md#spec-lines)).
 - **Warning:** an ID that belongs to another spec file. An ID belongs to the file whose effective prefix is the longest
   one it starts with, so `TASK-TRACKER-001` in a `TASK` file is reported when a `TASK-TRACKER` file exists. See
   [Prefix](project-layout.md#prefix).

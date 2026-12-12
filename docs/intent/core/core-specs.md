@@ -14,6 +14,7 @@ prefix: CORE
 - [x] **CORE-004**: When an implemented spec has no test citation, the system shall report a coverage warning at the spec line.
 - [x] **CORE-005**: When a test or code file cites an undefined ID, the system shall report a reverse-orphan error at the citation.
 - [x] **CORE-006**: When the blocks graph has a cycle or a self-loop, the system shall report one dag error per cycle.
+- [x] **CORE-035**: If the bold label of a spec-shaped line is not a valid spec line and neither ends in an all-digit segment nor starts with the file's prefix and a hyphen, then the system shall read the line as ordinary text and report no spec-id-format error for it.
 
 ## LID 1.4 alignment
 

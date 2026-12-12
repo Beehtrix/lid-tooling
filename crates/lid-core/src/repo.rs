@@ -1161,7 +1161,7 @@ arrows:
         // Spec line with a no-digit ID: recorded on the file, not fatal.
         fs::write(
             root.join("docs/intent/bad/bad-specs.md"),
-            "- [x] **A-Z**: missing digit\n",
+            "- [x] **BAD-Z**: missing digit\n",
         )
         .unwrap();
         let repo = LidRepo::discover(root).unwrap();

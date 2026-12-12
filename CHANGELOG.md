@@ -84,6 +84,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):
   no prefix could be found, the prefix is invalid or the numbers in use overflow, or the `next:` value cannot be applied.
+- A bold label in a specs file is read as a meant spec ID only when it is all upper or all lower case and ends in an
+  all-digit segment (`core-040`) or starts with the file's prefix (`CORE-ABC` in a `CORE` file). Task items such as
+  `- [ ] **e2e-tests**: …` or `- [ ] **TODO-NEXT**: …` no longer fail `spec-id-format`, while `**CORE-ABC**` is
+  reported however the line is written; the documentation said both and lid-core and the reference model disagreed.
 - In the editor, `staleness` follows unsaved buffers: editing a stamped spec, or a test block citing it, shows the
   warning before saving, and undoing the edit or closing the buffer unsaved clears it. `lidc` and `lid_check` read the
   files on disk as before.

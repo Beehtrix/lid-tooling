@@ -61,26 +61,73 @@ static UNBOLD_SPEC_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("UNBOLD_SPEC_RE compiles")
 });
 
-/// Why `line`, which [`SPEC_LINE_RE`] rejected, is still meant as a spec, or
-/// `None` when it is not. The ID must contain a digit and be all upper or
-/// all lower case, so task-list labels such as `**Follow-up**` or
-/// `**Phase-1**` are not taken for specs. The branches run in precedence
-/// order: the first reason that applies is the one reported.
-fn classify_near_miss(line: &str) -> Option<MalformedSpecReason> {
+/// Whether a spec-shaped label that is not a valid spec line is still meant
+/// as a spec ID: it is all upper or all lower case, and either ends in an
+/// all-digit segment (`core-040`) or starts with one of `prefixes`, the
+/// file's prefixes, followed by `-` (`CORE-ABC` in a `CORE` file), compared
+/// case-insensitively. Task-list labels such as `**Follow-up**`,
+/// `**Phase-1a**`, `**e2e-tests**` or `**TODO-NEXT**` are not.
+fn meant_as_spec_id(label: &str, prefixes: &[String]) -> bool {
+    let upper = !label.bytes().any(|b| b.is_ascii_lowercase());
+    let lower = !label.bytes().any(|b| b.is_ascii_uppercase());
+    if !(upper || lower) {
+        return false;
+    }
+    let numeric_tail = label
+        .rsplit('-')
+        .next()
+        .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()));
+    numeric_tail
+        || prefixes.iter().any(|p| {
+            label.as_bytes().get(p.len()) == Some(&b'-')
+                && label
+                    .get(..p.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(p))
+        })
+}
+
+/// The prefixes a spec file's IDs are expected to start with, as far as the
+/// file alone tells: its frontmatter `prefix:`, and the one its folders
+/// under `docs/intent/` imply (`docs/intent/auth/` gives `AUTH`).
+fn file_prefixes(declared: Option<&str>, path: &Path) -> Vec<String> {
+    let mut out: Vec<String> = declared
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    let parts: Vec<&str> = path
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    if let Some(at) = parts
+        .windows(2)
+        .rposition(|w| w == ["docs", "intent"])
+        .map(|i| i + 2)
+        && at < parts.len()
+    {
+        out.push(parts[at..].join("-").to_uppercase());
+    }
+    out
+}
+
+/// Why `line`, which [`SPEC_LINE_RE`] rejected, is still meant as a spec,
+/// or `None` when it is not (see [`meant_as_spec_id`]; `prefixes` are the
+/// file's). The branches run in precedence order: the first reason that
+/// applies is the one reported.
+fn classify_near_miss(line: &str, prefixes: &[String]) -> Option<MalformedSpecReason> {
     use MalformedSpecReason as R;
     let Some(caps) = SPEC_SHAPED_RE.captures(line) else {
         let id = &UNBOLD_SPEC_RE.captures(line)?["id"];
-        return id
-            .bytes()
-            .any(|b| b.is_ascii_digit())
-            .then(|| R::IdNotBold { id: id.to_owned() });
+        return meant_as_spec_id(id, prefixes).then(|| R::IdNotBold { id: id.to_owned() });
     };
     let id = &caps["id"];
-    let upper = !id.bytes().any(|b| b.is_ascii_lowercase());
-    let lower = !id.bytes().any(|b| b.is_ascii_uppercase());
-    if !id.bytes().any(|b| b.is_ascii_digit()) || !(upper || lower) {
+    if !meant_as_spec_id(id, prefixes) {
         return None;
     }
+    let upper = !id.bytes().any(|b| b.is_ascii_lowercase());
     let bullet = &caps["bullet"];
     let marker = &caps["marker"];
     Some(if !caps["indent"].is_empty() {
@@ -593,6 +640,7 @@ pub fn parse_spec_file(content: &str, source_path: &Path) -> SpecFile {
     let mut in_artifacts_section = false;
     let mut prefix: Option<String> = None;
     let mut malformed: Vec<MalformedSpecLine> = Vec::new();
+    let mut prefixes: Option<Vec<String>> = None;
 
     // YAML frontmatter state: detect `---` on the very first line.
     let mut first_line = true;
@@ -626,20 +674,26 @@ pub fn parse_spec_file(content: &str, source_path: &Path) -> SpecFile {
         if hidden[idx] {
             continue;
         }
+        // The frontmatter, which declares `prefix:`, is behind us.
+        let prefixes: &[String] =
+            prefixes.get_or_insert_with(|| file_prefixes(prefix.as_deref(), source_path));
 
         if let Some(caps) = SPEC_LINE_RE.captures(raw_line) {
             // Spec lines always close the `Implementing artifacts` bullet list.
             in_artifacts_section = false;
             match spec_line(&caps, line_no, raw_line) {
                 Ok(spec) => specs.push(spec),
-                Err(bad) => malformed.push(bad),
+                // An invalid ID is reported only when it is meant as one:
+                // `- [ ] **TODO-NEXT**: …` is a task item.
+                Err(bad) if meant_as_spec_id(&caps["id"], prefixes) => malformed.push(bad),
+                Err(_) => {}
             }
             continue;
         }
 
         // A line meant as a spec that the grammar rejects is reported, not
         // dropped, and never read as an implementing-artifact bullet.
-        if let Some(reason) = classify_near_miss(raw_line) {
+        if let Some(reason) = classify_near_miss(raw_line, prefixes) {
             in_artifacts_section = false;
             malformed.push(MalformedSpecLine {
                 line: line_no,
@@ -1405,6 +1459,10 @@ mod tests {
         parse_spec_file(content, Path::new("<inline>.md"))
     }
 
+    fn parse_in(content: &str, path: &str) -> SpecFile {
+        parse_spec_file(content, Path::new(path))
+    }
+
     /// Mirrors the upstream `docs/specs/arrow-maintenance-specs.md` header
     /// + body shape.
     const UPSTREAM_SHAPED: &str = "\
@@ -1557,7 +1615,8 @@ some prose
 - [x] **A-Z**: invalid because no digit.
 - [ ] **AUTH-002**: after.
 ";
-        let f = parse(content);
+        // `A-Z` is meant as an ID because the file's prefix is `A`.
+        let f = parse_in(content, "/r/docs/intent/a/a-specs.md");
         let ids: Vec<(&str, usize)> = f.specs.iter().map(|s| (s.id.as_str(), s.line)).collect();
         assert_eq!(ids, vec![("AUTH-001", 1), ("AUTH-002", 4)]);
         assert_eq!(
@@ -1581,7 +1640,7 @@ some prose
 - [ ] **CORE-ABC**: bad id
 - src/b.rs
 ";
-        let f = parse(content);
+        let f = parse_in(content, "docs/intent/core/core-specs.md");
         assert_eq!(f.implementing_artifacts, vec![PathBuf::from("src/a.rs")]);
         assert_eq!(f.malformed.len(), 1);
         assert_eq!(f.malformed[0].line, 3);
@@ -1805,12 +1864,71 @@ prefix: CORE
         let content = "\
 - [ ] **A-A**: first
 ```
-- [ ] **B-B**: fenced example
+- [ ] **A-B**: fenced example
 ```
-- [ ] **C-C**: second
+- [ ] **A-C**: second
 ";
-        let lines: Vec<usize> = parse(content).malformed.iter().map(|m| m.line).collect();
+        let lines: Vec<usize> = parse_in(content, "docs/intent/a/a-specs.md")
+            .malformed
+            .iter()
+            .map(|m| m.line)
+            .collect();
         assert_eq!(lines, vec![1, 5]);
+    }
+
+    /// project-layout.md §Spec lines: a label is meant as a spec ID only
+    /// when it ends in an all-digit segment or starts with the file's prefix.
+    // @spec CORE-035
+    #[test]
+    fn labels_need_a_numeric_tail_or_the_file_prefix_to_be_meant_as_ids() {
+        use MalformedSpecReason as R;
+        let content = "\
+- [ ] **e2e-tests**: run the suite.
+- [ ] **h2-upgrade**: switch protocols.
+- [ ] **TODO-NEXT**: pick the next task.
+- [x] **CORE-ABC**: typo'd ID.
+- [x] **core-abc**: lower-case typo.
+* [x] **CORE-ABC**: star bullet.
+- [x] **utf-8**: numeric tail.
+- [x] TODO-NEXT: no bold, no digit.
+";
+        let reasons: Vec<(usize, R)> = parse_in(content, "/r/docs/intent/core/core-specs.md")
+            .malformed
+            .into_iter()
+            .map(|m| (m.line, m.reason))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                (
+                    4,
+                    R::InvalidId {
+                        id: "CORE-ABC".into(),
+                        detail: "must contain at least one digit".into(),
+                    }
+                ),
+                (
+                    5,
+                    R::LowercaseId {
+                        id: "core-abc".into()
+                    }
+                ),
+                (6, R::WrongBullet { bullet: '*' }),
+                (7, R::LowercaseId { id: "utf-8".into() }),
+            ]
+        );
+        // The same task label is meant as an ID in a file whose prefix it
+        // starts with, from the folder or from `prefix:`.
+        let label = "- [ ] **e2e-tests**: run the suite.\n";
+        assert_eq!(
+            parse_in(label, "docs/intent/e2e/e2e-specs.md")
+                .malformed
+                .len(),
+            1
+        );
+        let declared = format!("---\nprefix: E2E\n---\n{label}");
+        assert_eq!(parse_in(&declared, "x-specs.md").malformed.len(), 1);
+        assert_eq!(parse_in(label, "x-specs.md").malformed, vec![]);
     }
 
     #[test]

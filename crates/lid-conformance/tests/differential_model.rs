@@ -229,6 +229,48 @@ fn model_and_core_agree_on_glued_punctuation_and_tsx() {
     );
 }
 
+/// project-layout.md §Spec lines: a label that is not a valid spec line is
+/// meant as an ID only when it ends in an all-digit segment or starts with
+/// the file's prefix; task labels are ordinary text.
+// @spec CORE-002, CORE-035
+#[test]
+fn model_and_core_agree_on_which_labels_are_meant_as_spec_ids() {
+    use lid_conformance::generate::write;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 2\narrows: {}\n",
+    );
+    write(
+        root,
+        "docs/intent/core/core-specs.md",
+        "# core\n\n- [x] **CORE-001**: The system shall run.\n\
+         - [x] **CORE-ABC**: typo'd ID.\n\
+         - [ ] **TODO-NEXT**: a task.\n\
+         - [ ] **e2e-tests**: a task.\n\
+         - [ ] **h2-upgrade**: a task.\n\
+         * [x] **CORE-ABC**: star bullet.\n\
+         - [x] **utf-8**: numeric tail.\n\
+         - [x] **core-abc**: lower case.\n",
+    );
+    let model = Model::load(root);
+    let expected = bag(model.findings());
+    let actual = only(&surfaces::core::findings(root), &MODEL_CHECKS);
+    let lines: Vec<Option<usize>> = expected
+        .keys()
+        .filter(|(c, s, ..)| c == "spec-id-format" && s == "error")
+        .map(|(.., line)| *line)
+        .collect();
+    assert_eq!(lines, [Some(4), Some(8), Some(9), Some(10)]);
+    assert!(
+        expected == actual,
+        "model and lid-core disagree:\n{}",
+        diff("model", &expected, "lid-core", &actual)
+    );
+}
+
 /// Guards against a vacuous oracle: over many generated projects, every
 /// check the model covers must fire at least once.
 #[test]

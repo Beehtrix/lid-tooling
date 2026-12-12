@@ -200,7 +200,7 @@ fn malformed_spec_id_is_a_finding_not_a_load_error() {
     make_minimal_repo(dir.path(), "");
     let specs = dir.path().join("docs/intent/auth/auth-specs.md");
     let mut content = fs::read_to_string(&specs).unwrap();
-    content.push_str("- [ ] **CORE-ABC**: x\n");
+    content.push_str("- [ ] **AUTH-ABC**: x\n");
     fs::write(&specs, content).unwrap();
 
     Command::cargo_bin("lidc")
@@ -210,7 +210,7 @@ fn malformed_spec_id_is_a_finding_not_a_load_error() {
         .assert()
         .code(1)
         .stdout(contains("spec-id-format"))
-        .stdout(contains("CORE-ABC"))
+        .stdout(contains("AUTH-ABC"))
         .stdout(contains("at least one digit"));
 }
 

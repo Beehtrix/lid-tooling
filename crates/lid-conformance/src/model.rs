@@ -46,7 +46,7 @@ static SPEC_ID_THEN_PUNCT: LazyLock<Regex> =
 /// bullet, any one-character marker, then a bold run (the colon inside or
 /// outside it; group 1) or an ID without the bold.
 static NEAR_MISS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*[-*+]\s*\[.\]\s*(?:\*\*([^*]+)\*\*|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+:)").unwrap()
+    Regex::new(r"^\s*[-*+]\s*\[.\]\s*(?:\*\*([^*]+)\*\*|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+):)").unwrap()
 });
 
 pub fn is_spec_id(s: &str) -> bool {
@@ -461,14 +461,22 @@ fn parse_spec_file(root: &Path, path: &Path) -> SpecFile {
                 continue;
             }
         }
-        // §Spec lines: a bold label is a meant spec only when it has a digit
-        // and is all upper or all lower case.
+        // §Spec lines: a label is a meant spec only when it is all upper or
+        // all lower case and ends in an all-digit segment or starts with the
+        // file's prefix (declared, or from its folders) and a hyphen.
         let meant = NEAR_MISS.captures(line).is_some_and(|c| {
-            c.get(1).is_none_or(|bold| {
-                let label = bold.as_str();
-                label.chars().any(|ch| ch.is_ascii_digit())
-                    && (label == label.to_uppercase() || label == label.to_lowercase())
-            })
+            let label = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+            // `**CORE-040:**` and `** CORE-040 **` carry the same label.
+            let label = label.trim();
+            let label = label.strip_suffix(':').unwrap_or(label).trim();
+            let one_case = label == label.to_uppercase() || label == label.to_lowercase();
+            let tail = label.rsplit('-').next().unwrap_or("");
+            let numeric_tail = !tail.is_empty() && tail.chars().all(|ch| ch.is_ascii_digit());
+            let upper = label.to_uppercase();
+            let own_prefix = [declared.as_deref().unwrap_or(""), derived.as_str()]
+                .iter()
+                .any(|p| !p.is_empty() && upper.starts_with(&format!("{}-", p.to_uppercase())));
+            one_case && (numeric_tail || own_prefix)
         });
         if meant {
             malformed.push(i + 1);
