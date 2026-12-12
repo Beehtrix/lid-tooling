@@ -477,6 +477,32 @@ fn discover_repo(root: Option<&Path>) -> Result<LidRepo> {
     })
 }
 
+/// Warn when `lost-links` or `proven-coverage` is named in `--only` (`only`)
+/// or `settings.checks` without its input: it reports nothing, which would
+/// read as a pass.
+fn warn_on_missing_evidence(
+    only: Option<&BTreeSet<CheckId>>,
+    settings: &lid_core::settings::ProjectSettings,
+    args: &CheckArgs,
+) {
+    let named = |id: CheckId| match only {
+        Some(only) => only.contains(&id),
+        None => {
+            settings.enable.contains(&id)
+                || settings.checks.as_ref().is_some_and(|c| c.contains(&id))
+        }
+    };
+    let has_base = args.base.is_some() || (!args.no_base && settings.base.is_some());
+    if named(CheckId::LostLinks) && !has_base {
+        eprintln!("warning: lost-links reports nothing without --base or settings.base");
+    }
+    let has_results =
+        !args.results.is_empty() || (!args.no_results && !settings.results.is_empty());
+    if named(CheckId::ProvenCoverage) && !has_results {
+        eprintln!("warning: proven-coverage reports nothing without --results or settings.results");
+    }
+}
+
 fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<ExitCode> {
     let only = parse_only(&args.only)?;
     let repo = discover_repo(root)?;
@@ -502,6 +528,7 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
     } else if !args.no_base && wants(CheckId::LostLinks) {
         findings.extend(lid_core::settings::base_findings(&repo)?);
     }
+    warn_on_missing_evidence(only.as_ref(), &settings, args);
     if args.results.is_empty() {
         if !args.no_results && wants(CheckId::ProvenCoverage) {
             findings.extend(lid_core::settings::results_findings(&repo)?);

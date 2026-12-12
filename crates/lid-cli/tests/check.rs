@@ -1793,6 +1793,55 @@ fn no_results_and_no_base_conflict_with_their_flags() {
     }
 }
 
+#[test]
+fn naming_an_evidence_check_without_its_input_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    make_minimal_repo(dir.path(), "");
+    let stderr = |args: &[&str]| {
+        let out = Command::cargo_bin("lidc")
+            .unwrap()
+            .arg("--root")
+            .arg(dir.path())
+            .arg("check")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let results = "warning: proven-coverage reports nothing without --results or settings.results";
+    let base = "warning: lost-links reports nothing without --base or settings.base";
+    let both = stderr(&["--only", "proven-coverage,lost-links,coverage"]);
+    assert!(both.contains(results) && both.contains(base), "{both}");
+    // Not named, or named with its input: no warning.
+    assert_eq!(stderr(&[]), "");
+    assert_eq!(stderr(&["--only", "coverage"]), "");
+    fs::write(
+        dir.path().join("r.xml"),
+        "<testsuite><testcase name=\"t\" file=\"tests/x.rs\"/></testsuite>\n",
+    )
+    .unwrap();
+    let r = dir.path().join("r.xml");
+    assert_eq!(
+        stderr(&[
+            "--only",
+            "proven-coverage",
+            "--results",
+            r.to_str().unwrap()
+        ]),
+        ""
+    );
+    // settings.checks names it too.
+    let index = dir.path().join("docs/arrows/index.yaml");
+    let text = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        format!("{text}settings:\n  checks: [coverage, proven-coverage]\n"),
+    )
+    .unwrap();
+    assert!(stderr(&[]).contains(results));
+}
+
 // @spec CLI-028
 #[cfg(unix)]
 #[test]
