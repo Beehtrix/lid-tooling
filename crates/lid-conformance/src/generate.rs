@@ -226,6 +226,10 @@ pub enum Site {
     DocCommentProse,
     /// `src/cN.rs` with a trailing comment after code.
     TrailingCode,
+    /// `tests/mN.rs`: a `'"'` char literal, then a `"…"` string spanning
+    /// lines with an `@spec` line inside (no citation), then a real `@spec`
+    /// comment after the string closes (a test citation).
+    MultiLineString,
 }
 
 #[derive(Debug, Clone)]
@@ -291,6 +295,7 @@ fn arb_site() -> impl Strategy<Value = Site> {
         1 => Just(Site::Markdown),
         1 => Just(Site::DocCommentProse),
         1 => Just(Site::TrailingCode),
+        1 => Just(Site::MultiLineString),
     ]
 }
 
@@ -548,6 +553,12 @@ fn write_citation(root: &Path, n: usize, c: &GenCitation) {
             format!("tests/s{n}.rs"),
             format!(
                 "#[test]\nfn s{n}() {{\n    let fixture = \"// @spec {ids}\";\n    assert!(!fixture.is_empty());\n}}\n"
+            ),
+        ),
+        Site::MultiLineString => (
+            format!("tests/m{n}.rs"),
+            format!(
+                "#[test]\nfn m{n}() {{\n    let quote = '\"';\n    let fixture = \"a string\n// @spec {ids}\n\";\n    // @spec {ids}\n    assert!(!fixture.contains(quote));\n}}\n"
             ),
         ),
         Site::Markdown => (format!("notes/n{n}.md"), format!("See @spec {ids}.\n")),

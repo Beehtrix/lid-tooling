@@ -108,6 +108,67 @@ fn model_and_core_agree_on_a_schema_1_project() {
     );
 }
 
+/// The string-carry rule: an `@spec` inside a `"…"` string that spans lines
+/// is not a citation, a `'"'` char literal opens no string, and a comment
+/// after the string closes cites. The model and lid-core must both see the
+/// one citation, on line 7.
+// @spec CORE-018
+#[test]
+fn model_and_core_agree_on_a_string_spanning_lines() {
+    use lid_conformance::generate::{
+        Decisions, Declared, Form, GenCitation, GenProject, GenSeg, GenSpec, Site, Status,
+    };
+    use lid_conformance::model::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let project = GenProject {
+        segs: vec![GenSeg {
+            pool: 1,
+            declared: Declared::Derived,
+            decisions: Decisions::Rows,
+            specs: vec![GenSpec {
+                prefix_of: 1,
+                number: 1,
+                status: Status::Implemented,
+                section: 0,
+                form: Form::Proper,
+            }],
+        }],
+        blocks: vec![],
+        citations: vec![GenCitation {
+            prefix_of: 1,
+            number: 1,
+            site: Site::MultiLineString,
+            also: None,
+        }],
+    };
+    write_project_in(root, &project, Layout::Tree);
+    let model = Model::load(root);
+    let cited: Vec<(&str, usize, Kind)> = model
+        .citations
+        .iter()
+        .map(|c| (c.file.as_str(), c.line, c.kind))
+        .collect();
+    assert_eq!(cited, [("tests/m0.rs", 7, Kind::Test)]);
+    let repo = lid_core::LidRepo::discover(root).unwrap();
+    let core: Vec<(String, usize)> = repo
+        .citations
+        .iter()
+        .map(|c| {
+            let file = c.file.to_string_lossy();
+            (lid_conformance::norm::rel(&repo.root, &file), c.line)
+        })
+        .collect();
+    assert_eq!(core, [("tests/m0.rs".to_owned(), 7)]);
+    let expected = bag(model.findings());
+    let actual = only(&surfaces::core::findings(root), &MODEL_CHECKS);
+    assert!(
+        expected == actual,
+        "model and lid-core disagree:\n{}",
+        diff("model", &expected, "lid-core", &actual)
+    );
+}
+
 /// Guards against a vacuous oracle: over many generated projects, every
 /// check the model covers must fire at least once.
 #[test]

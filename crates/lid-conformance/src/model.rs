@@ -374,14 +374,48 @@ fn comment_style(ext: &str) -> Option<(&'static [&'static str], &'static [char])
     }
 }
 
+/// Length in bytes of the Rust char literal `rest` starts with (`'x'`,
+/// `'\''`, `'\u{41}'`), or `None` when its `'` is a lifetime or label.
+fn char_literal_len(rest: &str) -> Option<usize> {
+    let body = rest.strip_prefix('\'')?;
+    if let Some(escape) = body.strip_prefix('\\') {
+        // The escaped character, then up to the closing quote.
+        let first = escape.chars().next()?;
+        let end = escape[first.len_utf8()..].find('\'')?;
+        return Some(2 + first.len_utf8() + end + 1);
+    }
+    let c = body.chars().next().filter(|c| *c != '\'')?;
+    body[c.len_utf8()..]
+        .starts_with('\'')
+        .then(|| c.len_utf8() + 2)
+}
+
 /// Byte offset where a line comment starts outside any string literal.
 /// `open` is a `"` string left open by the line before; it is updated to
-/// the one this line leaves open. A `'` string ends with its line.
-fn comment_start(line: &str, openers: &[&str], quotes: &[char], open: &mut bool) -> Option<usize> {
+/// the one this line leaves open. A `'` string ends with its line. With
+/// `char_lits` (Rust), a char literal such as `'"'` is skipped whole.
+fn comment_start(
+    line: &str,
+    openers: &[&str],
+    quotes: &[char],
+    char_lits: bool,
+    open: &mut bool,
+) -> Option<usize> {
     let mut in_str: Option<char> = open.then_some('"');
     *open = false;
     let mut escaped = false;
+    let mut skip_to = 0;
     for (i, ch) in line.char_indices() {
+        if i < skip_to {
+            continue;
+        }
+        if in_str.is_none()
+            && char_lits
+            && let Some(len) = char_literal_len(&line[i..])
+        {
+            skip_to = i + len;
+            continue;
+        }
         if let Some(q) = in_str {
             if escaped {
                 escaped = false;
@@ -499,10 +533,12 @@ fn citations_in(rel: &str, text: &str) -> Vec<Citation> {
             open = false;
         }
         let scope: String = match comment_style(&ext) {
-            Some((openers, quotes)) => match comment_start(line, openers, quotes, &mut open) {
-                Some(at) => blank_code_spans(&line[at..]),
-                None => continue,
-            },
+            Some((openers, quotes)) => {
+                match comment_start(line, openers, quotes, ext == "rs", &mut open) {
+                    Some(at) => blank_code_spans(&line[at..]),
+                    None => continue,
+                }
+            }
             None => line.to_owned(),
         };
         for id in ids_after_at_spec(&scope) {
