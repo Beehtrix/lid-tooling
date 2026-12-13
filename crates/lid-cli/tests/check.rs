@@ -1363,6 +1363,49 @@ fn results_prove_pass_and_report_failing_and_unrun_tests() {
     );
 }
 
+// @spec CLI-024, CORE-028
+#[test]
+fn results_join_by_classname_and_report_under_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    project_with_results(root);
+    fs::write(
+        root.join("docs/intent/auth/auth-specs.md"),
+        "# auth\n\n- [x] **AUTH-001**: ok.\n- [x] **AUTH-002**: ok.\n- [x] **AUTH-003**: ok.\n- [x] **AUTH-004**: ok.\n",
+    )
+    .unwrap();
+    fs::write(root.join("tests/auth.rs"), "// @spec AUTH-004\n").unwrap();
+    // Surefire-style: no `file`, only a classname naming the test file.
+    fs::write(
+        root.join("reports/unit/surefire.xml"),
+        r#"<testsuite name="tests.auth"><testcase name="rejects" classname="tests.auth"><failure/></testcase></testsuite>"#,
+    )
+    .unwrap();
+
+    let pattern = format!("{}/reports/**/*.xml", root.display());
+    // --only picks the regular checks; proven-coverage still reports.
+    let (code, v) = check_with(root, &["--only", "coverage", "--results", &pattern]);
+    assert_eq!(code, Some(1), "{v}");
+    let got: Vec<(&str, &str)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            assert_eq!(f["check"], "proven-coverage", "{v}");
+            (f["spec"].as_str().unwrap(), f["severity"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("AUTH-002", "error"),
+            ("AUTH-003", "warning"),
+            ("AUTH-004", "error"),
+        ],
+        "{v}"
+    );
+}
+
 // @spec CLI-025
 #[test]
 fn results_matching_nothing_or_not_junit_exit_2() {

@@ -211,8 +211,12 @@ lidc check --results 'reports/**/*.xml'
 ```
 
 A test case belongs to a cited test file when its `file` attribute is the file's path (or a `/`-bounded suffix of it),
-or, when it has no `file`, when its `classname` with `.` and `::` read as `/` ends the file's path without its
-extension, as surefire writes `com.example.AuthTest` for `src/test/java/com/example/AuthTest.java`. For each `[x]` spec
+or, when it has no `file` (or an empty one), when its `classname` split at `.`, `::` and `$` has leading parts that,
+read as a path, end the file's path without its extension. So surefire's `com.example.AuthTest` and
+`com.example.AuthTest$Inner` both belong to `src/test/java/com/example/AuthTest.java`, and pytest's
+`tests.test_auth.TestLogin` to `tests/test_auth.py` (pytest's default `junit_family=xunit2` writes no `file`; pass
+`-o junit_family=xunit1` if you want it). Symbolic links in a glob are followed, and a directory it cannot read is an
+error. For each `[x]` spec
 a test cites, a failing case in one of its test files is a [`proven-coverage`](checks.md#proven-coverage) error; no
 matching case, or only skipped ones, is a warning; a passing case proves it. The findings are added to the checks
 `--only` selects and go through baselines and `--fail-on` like any other. Quote a glob so the shell does not expand it.

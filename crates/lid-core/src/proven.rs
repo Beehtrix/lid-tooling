@@ -45,7 +45,7 @@ fn path_suffix(whole: &str, part: &str) -> bool {
 
 /// Whether `case` reports on the test file at root-relative `rel`.
 fn belongs_to(case: &TestCase, rel: &str) -> bool {
-    if let Some(file) = &case.file {
+    if let Some(file) = case.file.as_deref().filter(|f| !f.is_empty()) {
         let file = normalize(file);
         // A runner may write the path relative to a subdirectory, or absolute.
         return path_suffix(rel, &file) || path_suffix(&file, rel);
@@ -53,9 +53,13 @@ fn belongs_to(case: &TestCase, rel: &str) -> bool {
     let Some(class) = &case.classname else {
         return false;
     };
-    let class = class.replace("::", "/").replace('.', "/");
+    let class = class.replace("::", ".").replace('$', ".");
+    let segments: Vec<&str> = class.split('.').filter(|s| !s.is_empty()).collect();
     let stem = Path::new(rel).with_extension("");
-    path_suffix(&stem.to_string_lossy().replace('\\', "/"), &class)
+    let stem = stem.to_string_lossy().replace('\\', "/");
+    // The classname may name a class inside the file (a nested Java class, a
+    // pytest test class), so any leading run of its segments may be the file.
+    (1..=segments.len()).any(|n| path_suffix(&stem, &segments[..n].join("/")))
 }
 
 static TEST_NAME: LazyLock<Regex> = LazyLock::new(|| {
@@ -543,5 +547,82 @@ mod tests {
             proven_coverage(&r, &[]),
             Vec::<crate::checks::Finding>::new()
         );
+    }
+    fn cited(path: &str, cases: &[TestCase]) -> Vec<(Severity, String)> {
+        let r = repo(
+            &[("AUTH-001", Implemented)],
+            &[("AUTH-001", path, CitationKind::Test)],
+        );
+        proven_coverage(&r, cases)
+            .into_iter()
+            .map(|f| (f.severity, f.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_classname_with_a_nested_class_or_test_class_matches_its_file() {
+        let got = cited(
+            "src/test/java/com/example/AuthTest.java",
+            &[
+                case(None, Some("com.example.AuthTest"), Outcome::Passed),
+                case(None, Some("com.example.AuthTest$Inner"), Outcome::Failed),
+            ],
+        );
+        assert_eq!(got.first().map(|g| g.0), Some(Severity::Error), "{got:?}");
+        let got = cited(
+            "tests/test_auth.py",
+            &[case(
+                None,
+                Some("tests.test_auth.TestLogin"),
+                Outcome::Failed,
+            )],
+        );
+        assert_eq!(got.first().map(|g| g.0), Some(Severity::Error), "{got:?}");
+        // A class of another file still does not match.
+        let got = cited(
+            "tests/test_auth.py",
+            &[case(
+                None,
+                Some("tests.test_authx.TestLogin"),
+                Outcome::Failed,
+            )],
+        );
+        assert_eq!(got.first().map(|g| g.0), Some(Severity::Warning), "{got:?}");
+    }
+
+    #[test]
+    fn an_empty_file_attribute_falls_back_to_the_classname() {
+        let got = cited(
+            "src/test/java/com/example/AuthTest.java",
+            &[case(
+                Some(""),
+                Some("com.example.AuthTest"),
+                Outcome::Failed,
+            )],
+        );
+        assert_eq!(got.first().map(|g| g.0), Some(Severity::Error), "{got:?}");
+    }
+
+    #[test]
+    fn several_citing_files_fail_if_any_fails_and_pass_if_one_passes() {
+        let r = repo(
+            &[("AUTH-001", Implemented)],
+            &[
+                ("AUTH-001", "tests/a.py", CitationKind::Test),
+                ("AUTH-001", "tests/b.py", CitationKind::Test),
+            ],
+        );
+        let f = proven_coverage(&r, &[case(Some("tests/a.py"), None, Outcome::Passed)]);
+        assert!(f.is_empty(), "{f:?}");
+        let f = proven_coverage(
+            &r,
+            &[
+                case(Some("tests/a.py"), None, Outcome::Passed),
+                case(Some("tests/b.py"), None, Outcome::Failed),
+            ],
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].severity, Severity::Error);
+        assert!(f[0].message.contains("tests/b.py"), "{f:?}");
     }
 }

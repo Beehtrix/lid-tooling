@@ -5,7 +5,7 @@
 //! passed. Suites may nest and a run may span several files. This is a
 //! scanner for the shape test runners emit, not a general XML parser.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -41,6 +41,8 @@ pub enum JunitError {
     NotJunit { path: PathBuf },
     #[error("invalid results pattern `{pattern}`: {message}")]
     Pattern { pattern: String, message: String },
+    #[error("cannot search for the results pattern `{pattern}`: {message}")]
+    Walk { pattern: String, message: String },
     #[error("no file matches the results pattern `{pattern}`")]
     NoMatch { pattern: String },
 }
@@ -142,10 +144,12 @@ fn is_glob(s: &str) -> bool {
 /// The files `pattern` names, relative to `base` unless absolute. A pattern
 /// without glob characters names one file; `*` matches within a path
 /// component and `**` across them. Hidden and ignored files are searched
-/// too: results usually live under an ignored build directory.
+/// too: results usually live under an ignored build directory. Symbolic
+/// links are followed.
 ///
 /// # Errors
-/// An invalid pattern, or one that matches no file.
+/// An invalid pattern, one that matches no file, or a directory the search
+/// cannot read.
 pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
     let pattern_path = Path::new(pattern);
     let full = if pattern_path.is_absolute() {
@@ -162,15 +166,28 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
             })
         };
     }
-    // Walk from the deepest directory with no glob in it.
-    let mut walk_root = PathBuf::new();
-    for c in full.components() {
-        if is_glob(&c.as_os_str().to_string_lossy()) {
-            break;
+    // Walk from the deepest directory the pattern names with no glob in it,
+    // and match only the rest of the pattern, relative to that directory: the
+    // base may itself hold glob characters, and `.` components never appear
+    // in walked paths.
+    let mut walk_root = if pattern_path.is_absolute() {
+        PathBuf::new()
+    } else {
+        base.to_path_buf()
+    };
+    let mut rest = Vec::new();
+    for c in pattern_path.components() {
+        if c == Component::CurDir {
+            continue;
         }
-        walk_root.push(c);
+        let part = c.as_os_str().to_string_lossy();
+        if rest.is_empty() && !is_glob(&part) {
+            walk_root.push(c);
+        } else {
+            rest.push(part.into_owned());
+        }
     }
-    let glob = globset::GlobBuilder::new(&full.to_string_lossy().replace('\\', "/"))
+    let glob = globset::GlobBuilder::new(&rest.join("/"))
         .literal_separator(true)
         .build()
         .map_err(|e| JunitError::Pattern {
@@ -178,14 +195,34 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
             message: e.kind().to_string(),
         })?
         .compile_matcher();
-    let mut files: Vec<PathBuf> = ignore::WalkBuilder::new(&walk_root)
+    if !walk_root.is_dir() {
+        return Err(JunitError::NoMatch {
+            pattern: pattern.to_owned(),
+        });
+    }
+    let mut files = Vec::new();
+    for entry in ignore::WalkBuilder::new(&walk_root)
         .standard_filters(false)
+        .follow_links(true)
         .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(ignore::DirEntry::into_path)
-        .filter(|p| glob.is_match(p.to_string_lossy().replace('\\', "/")))
-        .collect();
+    {
+        // A directory the walk cannot read may hold results; leaving them out
+        // would hide their failures.
+        let entry = entry.map_err(|e| JunitError::Walk {
+            pattern: pattern.to_owned(),
+            message: e.to_string(),
+        })?;
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.into_path();
+        let matched = path
+            .strip_prefix(&walk_root)
+            .is_ok_and(|r| glob.is_match(r.to_string_lossy().replace('\\', "/")));
+        if matched {
+            files.push(path);
+        }
+    }
     files.sort();
     if files.is_empty() {
         return Err(JunitError::NoMatch {
@@ -335,5 +372,59 @@ mod tests {
             expand(root, "r/missing.xml"),
             Err(JunitError::NoMatch { .. })
         ));
+    }
+    #[test]
+    fn expand_ignores_a_dot_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("r")).unwrap();
+        std::fs::write(root.join("r/a.xml"), "").unwrap();
+        assert_eq!(expand(root, "r/*.xml").unwrap().len(), 1);
+        assert_eq!(expand(root, "./r/a.xml").unwrap().len(), 1);
+        assert_eq!(expand(root, "./r/*.xml").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn expand_works_under_a_base_with_glob_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("p[1]");
+        std::fs::create_dir_all(root.join("r")).unwrap();
+        std::fs::write(root.join("r/a.xml"), "").unwrap();
+        assert_eq!(expand(&root, "r/*.xml").unwrap(), [root.join("r/a.xml")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn expand_follows_symlinked_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("r")).unwrap();
+        std::fs::write(root.join("real.xml"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("real.xml"), root.join("r/a.xml")).unwrap();
+        assert_eq!(expand(root, "r/a.xml").unwrap().len(), 1);
+        assert_eq!(expand(root, "r/*.xml").unwrap(), [root.join("r/a.xml")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn expand_reports_a_directory_it_cannot_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for p in ["r/ok/a.xml", "r/locked/b.xml"] {
+            let path = root.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let locked = root.join("r/locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            // Running as root: permissions do not lock anything out.
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let got = expand(root, "r/**/*.xml");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(got, Err(JunitError::Walk { .. })), "{got:?}");
     }
 }

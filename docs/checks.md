@@ -303,7 +303,8 @@ Runs only with `lidc check --results GLOB`, the `results` parameter of `lid_chec
 `settings.results`, which read the JUnit XML reports a test run wrote. `coverage` accepts a spec once a test file cites it, though that test may be skipped,
 never run, or failing. This check joins each `[x]` spec's test citations to the test cases reported for those files:
 a case whose `file` attribute is the cited file's path, or a `/`-bounded suffix of it, or, without a `file`, whose
-`classname` with `.` and `::` read as `/` ends the path without its extension. Within a file, each citation is joined
+`classname`, split at `.`, `::` and `$`, has leading parts that read as a path end the path without its extension
+(so a nested class or a pytest test class still names its file). Within a file, each citation is joined
 to its own test where it can be: the test named on the citation's line or on the first line under it past attributes
 and decorators (`fn`, `def`, `func`, `fun` or `void` NAME, or `it("…")` / `test("…")`); citations stacked on
 consecutive lines share the test under the last. Its cases are those whose `name` is NAME, ends with it after `::`,
