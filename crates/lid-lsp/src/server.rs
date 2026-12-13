@@ -309,6 +309,20 @@ async fn buffer_diagnostics_async(
     }
 }
 
+/// Whether `uri` is a JSON file a load of `repo` does not read: not its
+/// baseline, and not one the citation scan reads. Blocking.
+fn is_unread_json(repo: &LidRepo, uri: &Url) -> bool {
+    let Some(path) = canonical_path(uri) else {
+        return false;
+    };
+    lid_core::parse::source::is_json(&path)
+        && repo
+            .settings()
+            .baseline
+            .is_none_or(|b| repo.root.join(b) != path)
+        && !lid_core::parse::source::would_scan(&repo.root, &path)
+}
+
 fn is_spec_buffer(uri: &Url) -> bool {
     uri.path().ends_with("-specs.md")
 }
@@ -1295,6 +1309,18 @@ impl LanguageServer for LidServer {
             .filter_map(|e| e.uri.to_file_path().ok())
             .collect();
         tracing::debug!(?paths, "did_change_watched_files");
+        // `**/*.json` is watched for the baseline, so most JSON events
+        // (build output, editor settings) are of files no load reads.
+        if let Some(repo) = self.repo.read().await.clone() {
+            let uris: Vec<Url> = params.changes.into_iter().map(|e| e.uri).collect();
+            let unread = tokio::task::spawn_blocking(move || {
+                !uris.is_empty() && uris.iter().all(|uri| is_unread_json(&repo, uri))
+            })
+            .await;
+            if unread.unwrap_or(false) {
+                return;
+            }
+        }
         self.schedule_reload();
     }
 
@@ -2227,6 +2253,40 @@ mod tests {
     }
 
     const UNKNOWN_CITATION: &str = "// @spec NOPE-001\n";
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_json_change_the_project_does_not_read_schedules_no_reload() {
+        use tower_lsp::lsp_types::{DidChangeWatchedFilesParams, FileChangeType, FileEvent};
+        let h = Harness::start().await;
+        let root = h.repo.root.clone();
+        // `.gitignore` applies only inside a git repository.
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        let mut repo = h.repo.clone();
+        repo.index.settings.baseline = Some("lid-baseline.json".into());
+        h.state.store_repo(repo).await;
+        let changed = |rel: &str| DidChangeWatchedFilesParams {
+            changes: vec![FileEvent {
+                uri: Url::from_file_path(root.join(rel)).unwrap(),
+                typ: FileChangeType::CHANGED,
+            }],
+        };
+        let server = h.server();
+        for rel in [".vscode/settings.json", "target/debug/.fingerprint/x.json"] {
+            let before = h.state.reload_gen.load(Ordering::SeqCst);
+            server.did_change_watched_files(changed(rel)).await;
+            assert_eq!(h.state.reload_gen.load(Ordering::SeqCst), before, "{rel}");
+        }
+        for rel in ["lid-baseline.json", "evals/a.json", "src/x.rs"] {
+            let before = h.state.reload_gen.load(Ordering::SeqCst);
+            server.did_change_watched_files(changed(rel)).await;
+            assert_eq!(
+                h.state.reload_gen.load(Ordering::SeqCst),
+                before + 1,
+                "{rel}"
+            );
+        }
+    }
 
     /// A baseline that is slow to read (here a FIFO no one writes to yet)
     /// holds up only the edit that reads it, not the server's one thread.
