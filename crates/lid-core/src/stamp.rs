@@ -154,7 +154,17 @@ impl Stamps {
 /// # Errors
 /// A [`StampError`] when the file exists but cannot be read or parsed.
 pub fn read(root: &Path) -> Result<Option<Stamps>, StampError> {
-    match std::fs::read_to_string(root.join(STAMPS_PATH)) {
+    let path = root.join(STAMPS_PATH);
+    if std::fs::symlink_metadata(&path).is_ok()
+        && !crate::repo::inside_root(&std::fs::canonicalize(root)?, &path)
+    {
+        // Never parse it: a parse error would quote the linked file.
+        return Err(StampError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file resolves outside the project or to a hidden file",
+        )));
+    }
+    match std::fs::read_to_string(&path) {
         Ok(text) => Stamps::parse(&text).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -587,6 +597,20 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stamps_file_that_leads_out_is_refused_without_its_content() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), "API_KEY=TOP-SECRET\n").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("docs/arrows")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret"), root.path().join(STAMPS_PATH))
+            .unwrap();
+        let root = fs::canonicalize(root.path()).unwrap();
+        let err = read(&root).unwrap_err().to_string();
+        assert!(!err.contains("TOP-SECRET"), "{err}");
+    }
 
     #[test]
     fn the_hash_is_64_bit_fnv_1a() {

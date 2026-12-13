@@ -111,6 +111,9 @@ impl LidRepo {
     pub fn discover(start: &Path) -> Result<Self> {
         let root = find_root(start)?;
         let index_path = root.join("docs").join("arrows").join("index.yaml");
+        if !inside_root(&root, &index_path) {
+            return Err(LidError::IndexOutsideProject { path: index_path });
+        }
         let index = parse::yaml::load_from_path(&index_path)?;
 
         if !SUPPORTED_SCHEMA_VERSIONS.contains(&index.schema_version) {
@@ -276,7 +279,7 @@ where
 /// Whether `path` resolves inside `root` (which is canonical) and not to a
 /// hidden file. Lexical containment is not enough: a `..` reference or a
 /// symlink can lead out of the project, or to an in-project `.env`.
-fn inside_root(root: &Path, path: &Path) -> bool {
+pub(crate) fn inside_root(root: &Path, path: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|real| {
         real.strip_prefix(root).is_ok_and(|rel| {
             !rel.components()
@@ -857,6 +860,43 @@ arrows:
         symlink(&secret, froot.join("docs/specs/listed.md")).unwrap();
         let repo = LidRepo::discover(froot).unwrap();
         assert_nothing_from_outside(&repo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_index_yaml_that_leads_out_is_refused_without_its_content() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), "API_KEY=TOP-SECRET\n").unwrap();
+        let valid = outside.path().join("lid");
+        fs::create_dir_all(valid.join("docs/arrows")).unwrap();
+        fs::write(
+            valid.join("docs/arrows/index.yaml"),
+            "schema_version: 2\narrows:\n  leak:\n    status: MAPPED\n    detail: leak.md\n    drift: TOP-SECRET\n",
+        )
+        .unwrap();
+
+        let to_file = tempfile::tempdir().unwrap();
+        fs::create_dir_all(to_file.path().join("docs/arrows")).unwrap();
+        symlink(
+            outside.path().join("secret"),
+            to_file.path().join("docs/arrows/index.yaml"),
+        )
+        .unwrap();
+
+        let to_env = tempfile::tempdir().unwrap();
+        fs::create_dir_all(to_env.path().join("docs/arrows")).unwrap();
+        fs::write(to_env.path().join(".env"), "API_KEY=TOP-SECRET\n").unwrap();
+        symlink("../../.env", to_env.path().join("docs/arrows/index.yaml")).unwrap();
+
+        let to_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(to_dir.path().join("docs")).unwrap();
+        symlink(valid.join("docs/arrows"), to_dir.path().join("docs/arrows")).unwrap();
+
+        for dir in [&to_file, &to_env, &to_dir] {
+            let err = LidRepo::discover(dir.path()).unwrap_err().to_string();
+            assert!(!err.contains("TOP-SECRET"), "{err}");
+        }
     }
 
     #[test]

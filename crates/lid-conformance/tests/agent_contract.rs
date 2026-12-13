@@ -1024,6 +1024,36 @@ fn mcp_add_spec_rejects_id_owned_by_a_longer_prefix() {
 }
 
 // @spec MCP-034
+#[cfg(unix)]
+#[test]
+fn mcp_tools_do_not_echo_a_linked_index_or_stamps_file() {
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "secret", "API_KEY=TOP-SECRET\n");
+    let linked_index = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(linked_index.path().join("docs/arrows")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret"),
+        linked_index.path().join("docs/arrows/index.yaml"),
+    )
+    .unwrap();
+    let linked_stamps = tempfile::tempdir().unwrap();
+    adversarial(linked_stamps.path());
+    std::os::unix::fs::symlink(
+        outside.path().join("secret"),
+        linked_stamps.path().join("docs/arrows/stamps.yaml"),
+    )
+    .unwrap();
+    let mut m = Mcp::start();
+    for (tool, root) in [
+        ("lid_list_segments", linked_index.path()),
+        ("lid_check", linked_stamps.path()),
+    ] {
+        let r = m.call(tool, &json!({"project_root": root}));
+        assert!(!r.text.contains("TOP-SECRET"), "{tool}: {}", r.text);
+    }
+}
+
+// @spec MCP-034
 #[test]
 fn mcp_tools_return_no_spec_text_from_outside_the_project() {
     let parent = tempfile::tempdir().unwrap();

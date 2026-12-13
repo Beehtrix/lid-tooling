@@ -8,6 +8,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Security
 
+- lid-mcp could return the contents of a file outside the project, or of an in-project hidden file such as `.env`,
+  through a symlinked `docs/arrows/index.yaml`, `docs/arrows/stamps.yaml` or `docs/arrows` folder: a target that did
+  not parse was quoted in the error every tool call returned, and a valid outside index was served as the project's.
+  Both files must now resolve inside the project and not to a hidden file; otherwise loading fails naming only the path.
 - lid-mcp's file confinement could be bypassed through symlinks planted in the project (0.5.0). A visible symlink to a
   hidden file or directory (`docs/notes.md -> ../.env`, `docs/gitdir -> ../.git`) made `lid_read_file` and
   `lid_get_decision` return the hidden file; the hidden-component check now runs on the resolved path. A dangling

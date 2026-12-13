@@ -70,6 +70,13 @@ pub enum LidError {
     #[error("no LID repository found at or above {start}")]
     NotALidRepo { start: PathBuf },
 
+    /// `docs/arrows/index.yaml` resolves outside the project or to a hidden
+    /// file (a symlink). Only the path is reported: its content is not ours.
+    #[error(
+        "{path} resolves outside the project or to a hidden file; LID reads only files inside it"
+    )]
+    IndexOutsideProject { path: PathBuf },
+
     /// The project's `schema_version` is not in `SUPPORTED_SCHEMA_VERSIONS`.
     ///
     /// Returned by `LidRepo::discover` before any artifact loading so that
