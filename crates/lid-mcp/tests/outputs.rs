@@ -158,6 +158,26 @@ async fn read_tools_return_their_documented_fields() {
     assert_eq!(ids(&specs), ["AUTH-002", "BILLING-001"]);
     assert_eq!(specs[0]["line"], 8);
     assert_eq!(specs[0]["prefix"], "AUTH");
+    assert!(specs[0]["text"].is_string(), "{specs}");
+
+    let compact = ok(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "status": "open", "include_text": false}),
+    )
+    .await;
+    assert_eq!(ids(&compact), ["AUTH-002", "BILLING-001"]);
+    assert!(compact[0].get("text").is_none(), "{compact}");
+    assert_eq!(compact[0]["line"], 8);
+
+    let bad = raw(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "status": "done"}),
+    )
+    .await;
+    assert_eq!(bad.is_error, Some(true), "{bad:?}");
+    assert!(format!("{bad:?}").contains("done"), "{bad:?}");
 
     let refs = ok(
         &c,
