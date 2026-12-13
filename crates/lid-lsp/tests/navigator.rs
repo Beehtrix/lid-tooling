@@ -107,6 +107,9 @@ struct Session {
     responses: RefCell<HashMap<u64, Value>>,
     /// Requests from the server to the client, in order.
     server_requests: RefCell<Vec<Value>>,
+    /// `publishDiagnostics` params, each with how many `lid/graphChanged`
+    /// had arrived before it.
+    diagnostics: RefCell<Vec<(usize, Value)>>,
     init: Value,
 }
 
@@ -154,6 +157,7 @@ impl Session {
             notifications: RefCell::new(Vec::new()),
             responses: RefCell::new(HashMap::new()),
             server_requests: RefCell::new(Vec::new()),
+            diagnostics: RefCell::new(Vec::new()),
             init: Value::Null,
         };
         let params = root.map_or_else(
@@ -206,8 +210,9 @@ impl Session {
         }
     }
 
-    /// File a message from the server: responses by id, server requests and
-    /// `lid/graphChanged` in order; other notifications are not under test.
+    /// File a message from the server: responses by id, server requests,
+    /// `publishDiagnostics` and `lid/graphChanged` in order; other
+    /// notifications are not under test.
     fn keep(&self, msg: Value) {
         if msg.get("method").is_none() {
             if let Some(id) = msg["id"].as_u64() {
@@ -218,6 +223,11 @@ impl Session {
         } else if msg["method"] == "lid/graphChanged" {
             assert_eq!(msg["params"], json!({}));
             self.notifications.borrow_mut().push(msg);
+        } else if msg["method"] == "textDocument/publishDiagnostics" {
+            let seen = self.notifications.borrow().len();
+            self.diagnostics
+                .borrow_mut()
+                .push((seen, msg["params"].clone()));
         }
     }
 
@@ -637,4 +647,92 @@ fn a_command_after_a_superseded_reload_sees_the_previous_edit() {
             .unwrap()
             .contains("AUTH-001")
     );
+}
+
+#[test]
+fn add_segment_writes_disk_and_shows_in_graph() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let resp = s.command(
+        "lid.navigator.addSegment",
+        &json!({"segmentId": "search", "status": "MAPPED", "detail": "search.md",
+            "blocks": ["auth"], "specPrefix": "FIND", "parent": "billing"}),
+    );
+    assert!(resp["error"].is_null(), "{resp}");
+    let on_disk = fs::read_to_string(p.index()).unwrap();
+    assert!(on_disk.contains("search:"), "{on_disk}");
+    assert!(on_disk.contains("children: [search]"), "{on_disk}");
+    let message = resp["result"]["message"].as_str().unwrap();
+    assert!(message.contains("prefix: FIND"), "{message}");
+
+    let graph = s.graph();
+    let search = node(&graph, "search");
+    assert_eq!(search["specPrefix"], "FIND", "{search}");
+    assert_eq!(search["parent"], "billing", "{search}");
+    let edges = graph["edges"].as_array().unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["source"] == "search" && e["target"] == "auth" && e["kind"] == "blocks"),
+        "{graph}"
+    );
+}
+
+#[test]
+fn add_segment_with_a_bad_blocks_id_is_invalid_params() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let before = fs::read(p.index()).unwrap();
+    let resp = s.command(
+        "lid.navigator.addSegment",
+        &json!({"segmentId": "search", "status": "MAPPED", "detail": "d",
+            "blocks": ["Bad Id"]}),
+    );
+    assert_eq!(resp["error"]["code"], -32602, "{resp}");
+    assert_eq!(fs::read(p.index()).unwrap(), before);
+}
+
+#[test]
+fn command_against_a_broken_index_is_internal_error() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let seen = s.graph_changed_count();
+    fs::write(p.index(), "schema_version: 2\narrows: [\n").unwrap();
+    s.watched(&p.index());
+    s.wait_graph_changed(seen);
+    let resp = s.command(
+        "lid.navigator.updateSegment",
+        &json!({"segmentId": "auth", "status": "AUDITED"}),
+    );
+    assert_eq!(resp["error"]["code"], -32603, "{resp}");
+    assert_ne!(resp["error"]["message"].as_str().unwrap(), "", "{resp}");
+}
+
+#[test]
+fn a_command_publishes_the_diagnostics_its_edit_causes() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let seen = s.graph_changed_count();
+    let resp = s.command(
+        "lid.navigator.addSpec",
+        &json!({"segmentId": "auth", "specId": "AUTH-001", "text": "login works"}),
+    );
+    assert!(resp["error"].is_null(), "{resp}");
+    s.wait_graph_changed(seen);
+    // The new spec file is cited by no arrow doc: its orphan finding is
+    // published before the command's `lid/graphChanged`.
+    let diagnostics = s.diagnostics.borrow();
+    let published = diagnostics.iter().find(|(_, d)| {
+        d["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("docs/intent/auth/auth-specs.md")
+            && d["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["code"] == "orphan")
+    });
+    let (before, _) = published.expect("no orphan diagnostics for the new spec file");
+    assert_eq!(*before, seen);
 }

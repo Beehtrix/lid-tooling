@@ -1862,6 +1862,60 @@ mod tests {
         assert_eq!(stored, [PathBuf::from("/g2/index.yaml")]);
     }
 
+    static COMMAND_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static RELEASE_COMMAND_LOAD: AtomicBool = AtomicBool::new(false);
+
+    /// The real load, whose first call waits for `RELEASE_COMMAND_LOAD`.
+    fn held_up_real_load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
+        if COMMAND_LOADS.fetch_add(1, Ordering::SeqCst) == 0 {
+            while !RELEASE_COMMAND_LOAD.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        load(start, base_cache)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_whose_reload_is_superseded_still_stores_its_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let arrows = root.join("docs/arrows");
+        std::fs::create_dir_all(&arrows).unwrap();
+        std::fs::write(
+            arrows.join("index.yaml"),
+            "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+        )
+        .unwrap();
+        std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
+        let (service, _socket) =
+            tower_lsp::LspService::new(|client| LidServer::with_loader(client, held_up_real_load));
+        let state = Arc::clone(&service.inner().state);
+        state.repo_root.set(root).unwrap();
+
+        let command = tokio::spawn(Arc::clone(&state).run_navigator_command(
+            "lid.navigator.addSpec".to_owned(),
+            serde_json::json!({"segmentId": "auth", "specId": "AUTH-001", "text": "one"}),
+        ));
+        while COMMAND_LOADS.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // A watcher event for the command's own write supersedes its reload.
+        state.reload_gen.fetch_add(1, Ordering::SeqCst);
+        RELEASE_COMMAND_LOAD.store(true, Ordering::SeqCst);
+        command.await.unwrap().unwrap();
+
+        let repo = state.repo.read().await.clone().unwrap();
+        let graph = lid_core::navigator::build_graph(&repo);
+        let auth = graph.nodes.iter().find(|n| n.id == "auth").unwrap();
+        let ids: Vec<&str> = auth
+            .spec_items
+            .iter()
+            .flatten()
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(ids, ["AUTH-001"]);
+    }
+
     /// What a test saw of one `publishDiagnostics`.
     #[derive(Debug)]
     struct Publish {
