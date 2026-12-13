@@ -263,7 +263,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "Read the full content of a file within the LID project (e.g. a design doc, arrow doc, or spec file). Path must be relative to project_root and must not contain '..'."
+        description = "Read the full content of a file within the LID project (e.g. a design doc, arrow doc, or spec file). Path is relative to the project root (found from project_root); absolute paths, '..', hidden files and symlinks leading out of the project are refused."
     )]
     async fn lid_read_file(
         &self,
@@ -287,7 +287,7 @@ impl LidMcpServer {
     }
 
     #[tool(
-        description = "Read the full markdown content of a standalone decision document. Path must be relative to project_root (e.g. \"docs/decisions/arch.md\" or \"docs/intent/auth/decisions/token.md\"). Must not contain '..'."
+        description = "Read the full markdown content of a standalone decision document. Path is relative to the project root (found from project_root), e.g. \"docs/decisions/arch.md\" or \"docs/intent/auth/decisions/token.md\"; absolute paths, '..', hidden files and symlinks leading out of the project are refused."
     )]
     async fn lid_get_decision(
         &self,

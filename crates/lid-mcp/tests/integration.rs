@@ -1216,6 +1216,18 @@ async fn file_tools_resolve_paths_against_the_discovered_root() {
     }
 }
 
+#[tokio::test]
+async fn read_tools_refuse_dotdot_inside_project() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    // Resolves to an existing file inside the project, so only the '..' check refuses it.
+    let path = "docs/../docs/intent/auth/auth-specs.md";
+    for r in read_with_both_tools(&dir.path().to_string_lossy(), path).await {
+        let err = r.expect_err("a path with '..' was read");
+        assert!(err.message.contains("without '..'"), "{}", err.message);
+    }
+}
+
 async fn next_auth_id(registry: &RepoRegistry, root: &str) -> String {
     let out = tools::next_id::lid_next_spec_id(
         registry,

@@ -68,11 +68,11 @@ pub async fn lid_list_decisions(
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetDecisionInput {
     pub project_root: String,
-    /// Path to the decision doc relative to `project_root`
-    /// (e.g. `"docs/decisions/arch.md"` or
-    /// `"docs/intent/auth/decisions/token-format.md"`).
-    /// Must stay inside the project: absolute paths, `..` and symlinks
-    /// leading out are refused.
+    /// Path to the decision doc, relative to the project root (the directory
+    /// holding `docs/`, found from `project_root`), e.g.
+    /// `"docs/decisions/arch.md"` or
+    /// `"docs/intent/auth/decisions/token-format.md"`. Absolute paths, `..`,
+    /// hidden files and symlinks leading out of the project are refused.
     pub path: String,
 }
 

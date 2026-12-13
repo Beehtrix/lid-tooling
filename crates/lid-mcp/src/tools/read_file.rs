@@ -14,9 +14,10 @@ use crate::tools::write_spec::WriteResult;
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReadFileInput {
     pub project_root: String,
-    /// Path to the file, relative to `project_root` (e.g.
-    /// `"docs/intent/auth/auth-design.md"`). Must stay inside the project:
-    /// absolute paths, `..` and symlinks leading out are refused.
+    /// Path to the file, relative to the project root (the directory holding
+    /// `docs/`, found from `project_root`), e.g.
+    /// `"docs/intent/auth/auth-design.md"`. Absolute paths, `..`, hidden
+    /// files and symlinks leading out of the project are refused.
     pub path: String,
 }
 
