@@ -1,12 +1,12 @@
 //! Read a project as it was at an earlier git revision.
 //!
-//! [`project_at`] extracts the tree of a commit into a temporary directory
-//! with `git archive | tar -x`, so the user's repository, index and worktrees
-//! are never touched. The `lost-links` comparison loads the base project
+//! [`project_at`] writes the files of a commit into a temporary directory
+//! with `git ls-tree` and `git cat-file`, so the user's repository, index and
+//! worktrees are never touched. The `lost-links` comparison loads the base project
 //! from there.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use thiserror::Error;
@@ -14,7 +14,7 @@ use thiserror::Error;
 /// Why a revision's tree could not be extracted.
 #[derive(Debug, Error)]
 pub enum GitError {
-    /// `git` (or `tar`) could not be started.
+    /// `git` could not be started.
     #[error("cannot run `{program}`: {source} (is it installed and on PATH?)")]
     NotFound {
         program: &'static str,
@@ -27,7 +27,7 @@ pub enum GitError {
     /// The revision does not name a commit.
     #[error("unknown revision `{rev}`: {stderr}")]
     UnknownRevision { rev: String, stderr: String },
-    /// `git archive` or `tar` failed.
+    /// Reading the tree or its files failed.
     #[error("extracting `{rev}` failed: {stderr}")]
     Extract { rev: String, stderr: String },
     /// A filesystem error around the temporary directory.
@@ -147,7 +147,10 @@ pub fn commit_of(dir: &Path, rev: &str) -> Result<String, GitError> {
     Ok(trimmed(&out.stdout))
 }
 
-/// `git archive COMMIT [-- RELATIVE] | tar -x -C DEST`.
+/// Write the files of `commit` under `relative` into `dest` exactly as
+/// stored. `git archive` would apply the tree's `export-ignore` and
+/// `export-subst` attributes, so a base could lose its tests or have its
+/// text rewritten.
 fn extract(
     toplevel: &Path,
     commit: &str,
@@ -155,19 +158,90 @@ fn extract(
     dest: &Path,
     rev: &str,
 ) -> Result<(), GitError> {
-    let mut archive = git(toplevel);
-    archive.args(["archive", "--format=tar", commit, "--"]);
-    if relative.as_os_str().is_empty() {
-        archive.arg(".");
-    } else {
-        archive.arg(relative);
+    let out = output(
+        git(toplevel).args(["ls-tree", "-r", "-z", "--full-tree", commit]),
+        "git",
+    )?;
+    if !out.status.success() {
+        return Err(extract_error(
+            rev,
+            format!("git ls-tree: {}", trimmed(&out.stderr)),
+        ));
     }
-    // LID never reads hidden files, so leave them out: one that cannot be
-    // created here (a fixture `.aws/` or `.zshenv`) must not fail the run.
-    // `.gitignore` and `.ignore` are kept, since discovery honours them.
-    archive.args([":(exclude,glob)**/.*/**", ":(exclude,glob)**/.[!gi]*"]);
-    let mut archive = archive
-        .stdin(Stdio::null())
+    let mut files = Vec::new();
+    for record in out.stdout.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        let entry = record.iter().position(|&b| b == b'\t').and_then(|tab| {
+            let mut meta = record[..tab].split(|&b| b == b' ');
+            Some((meta.next()?, meta.next()?, meta.next()?, &record[tab + 1..]))
+        });
+        let Some((mode, kind, oid, path)) = entry else {
+            return Err(extract_error(
+                rev,
+                format!("unexpected git ls-tree line `{}`", trimmed(record)),
+            ));
+        };
+        // Submodules have no content here, and discovery does not follow
+        // symlinks; writing one could also lead later files out of `dest`.
+        if kind != b"blob" || mode == b"120000" {
+            continue;
+        }
+        let path = tree_path(path);
+        if path.strip_prefix(relative).is_ok_and(wanted) {
+            files.push((String::from_utf8_lossy(oid).into_owned(), path));
+        }
+    }
+    write_blobs(toplevel, &files, dest, rev)
+}
+
+fn extract_error(rev: &str, stderr: String) -> GitError {
+    GitError::Extract {
+        rev: rev.to_owned(),
+        stderr,
+    }
+}
+
+#[cfg(unix)]
+fn tree_path(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn tree_path(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// LID never reads hidden files, so leave them out: one that cannot be
+/// created here (a fixture `.aws/` or `.zshenv`) must not fail the run.
+/// `.gitignore` and `.ignore` are kept, since discovery honours them.
+fn wanted(inner: &Path) -> bool {
+    let mut components = inner.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let name = name.as_encoded_bytes();
+        let last = components.peek().is_none();
+        if name.first() == Some(&b'.') && !(last && matches!(name.get(1), Some(b'g' | b'i'))) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Write each `(oid, path)` blob below `dest` with one `git cat-file --batch`.
+fn write_blobs(
+    toplevel: &Path,
+    files: &[(String, PathBuf)],
+    dest: &Path,
+    rev: &str,
+) -> Result<(), GitError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut child = git(toplevel)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -175,58 +249,78 @@ fn extract(
             program: "git",
             source,
         })?;
-    let Some(tar_input) = archive.stdout.take() else {
-        let _ = archive.kill();
-        let _ = archive.wait();
-        return Err(GitError::Extract {
-            rev: rev.to_owned(),
-            stderr: "no output from git archive".to_owned(),
-        });
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(extract_error(rev, "no pipes to git cat-file".to_owned()));
     };
-    let tar = Command::new("tar")
-        .arg("-x")
-        .arg("-C")
-        .arg(dest)
-        .stdin(Stdio::from(tar_input))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn();
-    let tar = match tar {
-        Ok(t) => t,
-        Err(source) => {
-            let _ = archive.kill();
-            let _ = archive.wait();
-            return Err(GitError::NotFound {
-                program: "tar",
-                source,
-            });
-        }
+    let mut oids = String::new();
+    for (oid, _) in files {
+        oids.push_str(oid);
+        oids.push('\n');
+    }
+    // Written from another thread: git answers while it reads, and a full
+    // stdout pipe would otherwise block both sides.
+    let writer = std::thread::spawn(move || stdin.write_all(oids.as_bytes()));
+    let mut reader = BufReader::new(stdout);
+    let written = files
+        .iter()
+        .try_for_each(|(_, path)| write_blob(&mut reader, &dest.join(path), rev));
+    drop(reader);
+    let sent = writer.join();
+    let out = child
+        .wait_with_output()
+        .map_err(|source| extract_error(rev, format!("waiting for git cat-file: {source}")))?;
+    if !out.status.success() {
+        return Err(extract_error(
+            rev,
+            format!("git cat-file: {}", trimmed(&out.stderr)),
+        ));
+    }
+    written?;
+    match sent {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(source)) => Err(extract_error(
+            rev,
+            format!("writing to git cat-file: {source}"),
+        )),
+        Err(_) => Err(extract_error(
+            rev,
+            "the thread writing to git cat-file panicked".to_owned(),
+        )),
+    }
+}
+
+/// Read one `<oid> blob <size>` answer of `git cat-file --batch` into `target`.
+fn write_blob(reader: &mut impl BufRead, target: &Path, rev: &str) -> Result<(), GitError> {
+    let read_error =
+        |source: io::Error| extract_error(rev, format!("reading git cat-file: {source}"));
+    let mut header = Vec::new();
+    reader.read_until(b'\n', &mut header).map_err(read_error)?;
+    let header = String::from_utf8_lossy(&header);
+    let header = header.trim_end();
+    let size = match header.split(' ').collect::<Vec<_>>()[..] {
+        [_, "blob", size] => size.parse::<usize>().ok(),
+        _ => None,
     };
-    let tar_out = tar
-        .wait_with_output()
-        .map_err(|source| GitError::NotFound {
-            program: "tar",
-            source,
-        })?;
-    let archive_out = archive
-        .wait_with_output()
-        .map_err(|source| GitError::NotFound {
-            program: "git",
-            source,
-        })?;
-    if !archive_out.status.success() {
-        return Err(GitError::Extract {
-            rev: rev.to_owned(),
-            stderr: format!("git archive: {}", trimmed(&archive_out.stderr)),
-        });
+    let Some(size) = size else {
+        return Err(extract_error(
+            rev,
+            format!("git cat-file answered `{header}`"),
+        ));
+    };
+    // The content and the newline that ends it.
+    let mut body = vec![0; size + 1];
+    reader.read_exact(&mut body).map_err(read_error)?;
+    body.truncate(size);
+    let io_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| GitError::Io { path, source }
+    };
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(io_err(parent))?;
     }
-    if !tar_out.status.success() {
-        return Err(GitError::Extract {
-            rev: rev.to_owned(),
-            stderr: format!("tar: {}", trimmed(&tar_out.stderr)),
-        });
-    }
-    Ok(())
+    std::fs::write(target, body).map_err(io_err(target))
 }
 
 #[cfg(test)]
@@ -295,6 +389,36 @@ mod tests {
             "old"
         );
         assert_eq!(std::fs::read_to_string(sub.join("a.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn export_attributes_do_not_change_the_snapshot() {
+        if !have_git() {
+            eprintln!("git not on PATH; skipping");
+            return;
+        }
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("tests")).unwrap();
+        std::fs::write(
+            repo.path().join(".gitattributes"),
+            "/tests export-ignore\nkeep.txt export-subst\n",
+        )
+        .unwrap();
+        std::fs::write(repo.path().join("tests/a_test.rs"), "// @spec A-001\n").unwrap();
+        std::fs::write(repo.path().join("keep.txt"), "$Format:%H$\n").unwrap();
+        run(repo.path(), &["init", "-q"]);
+        run(repo.path(), &["add", "-A"]);
+        run(repo.path(), &["commit", "-q", "-m", "one"]);
+
+        let (_dir, project) = project_at(repo.path(), "HEAD").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(project.join("tests/a_test.rs")).unwrap(),
+            "// @spec A-001\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("keep.txt")).unwrap(),
+            "$Format:%H$\n"
+        );
     }
 
     #[test]

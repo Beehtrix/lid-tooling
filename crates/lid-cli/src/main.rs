@@ -157,8 +157,8 @@ struct CheckArgs {
     /// Compare with the project at this git revision and also report, as
     /// `lost-links` warnings, specs that were implemented and cited there
     /// but have lost their `[x]` marker, or were deleted, along with their
-    /// last citation. The revision is read with `git archive`; the
-    /// repository is not changed. Defaults to the project's `settings.base`.
+    /// last citation. The revision's files are read from git as committed;
+    /// the repository is not changed. Defaults to the project's `settings.base`.
     #[arg(long, value_name = "REV")]
     base: Option<String>,
 

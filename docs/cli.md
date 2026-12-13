@@ -195,9 +195,10 @@ the spec file that defined it). A spec that is still `[x]`, or still cited, is n
 that are no longer wanted, so these are warnings: they fail the run only with `--fail-on warning`, and a baseline can
 record the ones you accept. They are added to the checks `--only` selects.
 
-The revision is read with `git archive`, so the repository, its index and its worktrees are not changed. The project
-may sit in a subdirectory of the repository. A revision that does not name a commit, a project outside a git
-repository, or a revision without the project is an error (exit 2).
+The files are read from the revision's tree as committed (`export-ignore` and `export-subst` attributes do not apply),
+so the repository, its index and its worktrees are not changed. The project may sit in a subdirectory of the
+repository. A revision that does not name a commit, a project outside a git repository, or a revision without the
+project is an error (exit 2).
 
 ### Proving coverage with test results
 

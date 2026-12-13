@@ -1216,6 +1216,68 @@ fn base_with_an_unknown_revision_exits_2() {
     assert!(message.contains("unknown revision `no-such-branch`"), "{v}");
 }
 
+#[test]
+fn base_without_the_project_exits_2() {
+    if !have_git() {
+        eprintln!("git is not on PATH; skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("README.md"), "# not yet\n").unwrap();
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "before lid"]);
+    let root = dir.path().join("proj");
+    make_minimal_repo(&root, "");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "add lid"]);
+
+    let (code, v) = check_with(&root, &["--base", "HEAD~1"]);
+    assert_eq!(code, Some(2), "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.contains("no LID project"), "{v}");
+}
+
+#[test]
+fn base_keeps_export_ignored_tests() {
+    if !have_git() {
+        eprintln!("git is not on PATH; skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = committed_project(dir.path());
+    fs::write(
+        dir.path().join(".gitattributes"),
+        "/proj/tests export-ignore\n",
+    )
+    .unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(
+        dir.path(),
+        &["commit", "-q", "-m", "keep tests out of archives"],
+    );
+    fs::write(
+        root.join("docs/intent/auth/auth-specs.md"),
+        "# auth\n\n- [x] **AUTH-001**: ok.\n- [ ] **AUTH-002**: ok.\n- [x] **AUTH-003**: ok.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tests/auth.test.ts"),
+        "// @spec AUTH-001, AUTH-003\n",
+    )
+    .unwrap();
+
+    let (_, v) = check_with(&root, &["--only", "lost-links", "--base", "HEAD"]);
+
+    let specs: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["spec"].as_str().unwrap())
+        .collect();
+    assert_eq!(specs, ["AUTH-002"], "{v}");
+}
+
 /// A project with three implemented specs, each cited from its own test
 /// file, and a JUnit report under `reports/` in which AUTH-001's test
 /// passes, AUTH-002's fails and AUTH-003's has no result.

@@ -342,6 +342,17 @@ mod tests {
     }
 
     #[test]
+    fn a_doc_only_citation_at_base_does_not_count() {
+        let base = repo(
+            "/base",
+            &[("AUTH-001", Implemented)],
+            &[("AUTH-001", CitationKind::Other)],
+        );
+        let head = repo("/head", &[("AUTH-001", Open)], &[]);
+        assert_eq!(lost_links(&base, &head, "main").len(), 0);
+    }
+
+    #[test]
     fn an_unchanged_project_has_no_lost_links() {
         assert_eq!(
             lost_links(&base(), &base(), "HEAD"),
