@@ -1129,4 +1129,13 @@ mod tests {
         assert_eq!(table_row_section("Design spec"), None);
         assert_eq!(table_row_section("---"), None);
     }
+
+    #[test]
+    fn a_lone_double_quote_does_not_carry_outside_the_spanning_languages() {
+        let ids: Vec<String> = citations_in("a.go", "s := \"\n// @spec A-001\n")
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, ["A-001"]);
+    }
 }

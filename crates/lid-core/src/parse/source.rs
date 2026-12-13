@@ -872,6 +872,8 @@ enum Carry {
     Code,
     /// Inside a string of a quote in [`CommentSyntax::multi_line`].
     Quote(u8),
+    /// Inside a JavaScript template literal, at this nesting.
+    Template(TemplateNest),
     /// Inside a `"""` or `'''` string.
     Triple(u8),
     /// Inside a docstring opened by this triple quote.
@@ -920,7 +922,11 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
                 tail: scan_code(bytes, k + 2, syntax, carry),
             };
         }
-        Carry::Quote(b'`') if syntax.templates => template_end(bytes, 0),
+        Carry::Template(mut nest) => {
+            let end = template_scan(bytes, 0, &mut nest);
+            *carry = Carry::Template(nest);
+            end
+        }
         Carry::Quote(q) => string_end(bytes, 0, q, syntax.escape_in(q)),
         Carry::Docstring(q) => match find(bytes, 0, &[q, q, q]) {
             Some(k) => Some(k + 3),
@@ -995,8 +1001,7 @@ fn scan_code(
                 if triple(b) && (b == b'"' || syntax.single_quote == SingleQuote::String) =>
             {
                 let Some(k) = find(bytes, i + 3, &[b, b, b]) else {
-                    let starts_line = bytes[..i].iter().all(u8::is_ascii_whitespace);
-                    *carry = if syntax.docstrings && starts_line {
+                    *carry = if syntax.docstrings && starts_docstring(&bytes[..i]) {
                         Carry::Docstring(b)
                     } else {
                         Carry::Triple(b)
@@ -1032,12 +1037,16 @@ fn scan_code(
                 continue;
             }
         }
-        let end = if b == b'`' && syntax.templates {
-            template_end(bytes, i + 1)
-        } else {
-            string_end(bytes, i + 1, b, syntax.escape_in(b))
-        };
-        let Some(end) = end else {
+        if b == b'`' && syntax.templates {
+            let mut nest = TemplateNest::default();
+            let Some(end) = template_scan(bytes, i + 1, &mut nest) else {
+                *carry = Carry::Template(nest);
+                return first;
+            };
+            i = end;
+            continue;
+        }
+        let Some(end) = string_end(bytes, i + 1, b, syntax.escape_in(b)) else {
             if syntax.multi_line.contains(&b) {
                 *carry = Carry::Quote(b);
             }
@@ -1046,6 +1055,20 @@ fn scan_code(
         i = end;
     }
     first
+}
+
+/// Whether a triple quote after `before` opens a Python docstring: it starts
+/// its line, after at most a two-letter string prefix (`r`, `u`, `rb`, …).
+fn starts_docstring(before: &[u8]) -> bool {
+    let letters = before
+        .iter()
+        .rev()
+        .take_while(|b| b"rRuUbBfF".contains(b))
+        .count();
+    letters <= 2
+        && before[..before.len() - letters]
+            .iter()
+            .all(u8::is_ascii_whitespace)
 }
 
 /// The index just past the unescaped `q` that closes a string whose body
@@ -1069,7 +1092,9 @@ fn regex_can_start(before: &[u8]) -> bool {
     let Some(&last) = trimmed.last() else {
         return true;
     };
-    if b"(,=:[!&|?{};+-*%<>~^".contains(&last) {
+    // Not `<` or `>`: a JSX closing tag (`<b>x</b>`) is far more common
+    // than a comparison with a regex.
+    if b"(,=:[!&|?{};+-*%~^".contains(&last) {
         return true;
     }
     let word_start = trimmed
@@ -1106,43 +1131,67 @@ fn regex_end(bytes: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// The index just past the `` ` `` that closes a template literal whose
-/// body starts at `from`, skipping `${…}` interpolations.
-fn template_end(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'`' => return Some(i + 1),
-            b'$' if bytes.get(i + 1) == Some(&b'{') => i = interpolation_end(bytes, i + 2)?,
-            _ => i += 1,
-        }
-    }
-    None
+/// How deep a line inside a template literal is: the brace depth of each
+/// `${` open around it, outermost first, and whether it is in template text
+/// rather than in the innermost `${…}` expression. In text, `len` `${`
+/// separate it from the outermost template.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TemplateNest {
+    depths: [u8; 8],
+    len: usize,
+    in_text: bool,
 }
 
-/// The index just past the `}` that closes a `${` whose expression starts
-/// at `from`.
-fn interpolation_end(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut depth = 1usize;
+impl Default for TemplateNest {
+    fn default() -> Self {
+        Self {
+            depths: [0; 8],
+            len: 0,
+            in_text: true,
+        }
+    }
+}
+
+/// The index just past the `` ` `` that closes the outermost template
+/// literal, scanning from `from` at `nest`, or `None` when the line ends
+/// inside it, leaving in `nest` where.
+fn template_scan(bytes: &[u8], from: usize, nest: &mut TemplateNest) -> Option<usize> {
     let mut i = from;
     while i < bytes.len() {
-        match bytes[i] {
-            b'{' => depth += 1,
+        let b = bytes[i];
+        if nest.in_text {
+            match b {
+                b'\\' => i += 1,
+                b'`' if nest.len == 0 => return Some(i + 1),
+                b'`' => nest.in_text = false,
+                // Nesting deeper than `depths` holds stays in text.
+                b'$' if bytes.get(i + 1) == Some(&b'{') && nest.len < nest.depths.len() => {
+                    nest.depths[nest.len] = 1;
+                    nest.len += 1;
+                    nest.in_text = false;
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+        let depth = &mut nest.depths[nest.len - 1];
+        match b {
+            b'{' => *depth = depth.saturating_add(1),
             b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i + 1);
+                *depth -= 1;
+                if *depth == 0 {
+                    nest.len -= 1;
+                    nest.in_text = true;
                 }
             }
             q @ (b'"' | b'\'') => {
+                // A `"…"` or `'…'` string ends with its line.
                 i = string_end(bytes, i + 1, q, Some(b'\\'))?;
                 continue;
             }
-            b'`' => {
-                i = template_end(bytes, i + 1)?;
-                continue;
-            }
+            b'`' => nest.in_text = true,
             _ => {}
         }
         i += 1;
@@ -2847,6 +2896,35 @@ mod multi_line_tests {
         let text = "return `'${v.replaceAll(\"'\", `'\\\\''`)}'`;\n// @spec A-001\nconst t = `a ${`b ${c}`} d\n// @spec A-002\n`;\n// @spec A-003\n";
         let ids: Vec<String> = cited("a.ts", text).into_iter().map(|c| c.1).collect();
         assert_eq!(ids, ["A-001", "A-003"]);
+    }
+
+    #[test]
+    fn a_jsx_closing_tag_does_not_open_a_regex() {
+        let text =
+            "const el = <b>x</b>; // @spec A-001\nconst l = <li>A</li>{/* @spec A-002 */};\n";
+        let ids: Vec<String> = cited("a.tsx", text).into_iter().map(|c| c.1).collect();
+        assert_eq!(ids, ["A-001", "A-002"]);
+    }
+
+    #[test]
+    fn a_slash_after_an_operand_is_a_division() {
+        let ids: Vec<String> = cited("a.js", "x = a / b + \"'\"; // @spec A-001\n")
+            .into_iter()
+            .map(|c| c.1)
+            .collect();
+        assert_eq!(ids, ["A-001"]);
+    }
+
+    #[test]
+    fn a_nested_template_in_a_multi_line_interpolation_closes() {
+        let text = "const t = html`<ul>${items.map(i => html`\n  <li>${i}</li>\n`)}</ul>`;\n// @spec A-003\n";
+        assert_eq!(cited("a.ts", text), [(3, "A-003".to_owned())]);
+    }
+
+    #[test]
+    fn a_raw_docstring_keeps_its_comment_lines() {
+        let text = "def f():\n    r\"\"\"Doc.\n\n    # @spec A-005\n    \"\"\"\n";
+        assert_eq!(cited("a.py", text), [(3, "A-005".to_owned())]);
     }
 
     #[test]
