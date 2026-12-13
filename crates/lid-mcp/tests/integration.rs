@@ -1371,3 +1371,38 @@ async fn spec_edits_through_a_link_to_a_hidden_file_reveal_nothing() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn init_keeps_dangling_claude_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("notes.md", dir.path().join("CLAUDE.md")).unwrap();
+
+    let json = init_core(dir.path()).await.unwrap();
+    assert!(
+        json["files_kept"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("CLAUDE.md"))
+    );
+    assert_eq!(
+        fs::read_link(dir.path().join("CLAUDE.md")).unwrap(),
+        Path::new("notes.md")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn init_does_not_write_through_a_dangling_agents_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("elsewhere.md", dir.path().join("AGENTS.md")).unwrap();
+
+    let json = init_core(dir.path()).await.unwrap();
+    assert!(
+        json["files_kept"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("AGENTS.md"))
+    );
+    assert!(!dir.path().join("elsewhere.md").exists());
+}

@@ -121,6 +121,13 @@ pub fn scaffold_intent_dir(
     Ok(written)
 }
 
+/// Whether anything — a file, a directory, or a symlink, even a dangling
+/// one — already sits at `path`. `Path::exists` follows links, so it calls a
+/// dangling link absent and the write or symlink that follows then fails.
+fn entry_exists(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
 /// Create a stub arrow doc at `docs/arrows/{detail}` if it does not already exist.
 ///
 /// The stub includes `## References` bullets pointing at the intent files so
@@ -141,7 +148,7 @@ pub fn scaffold_arrow_doc(
     parent: Option<&str>,
 ) -> Result<Option<PathBuf>, std::io::Error> {
     let arrow_path = root.join("docs").join("arrows").join(detail);
-    if arrow_path.exists() {
+    if entry_exists(&arrow_path) {
         return Ok(None);
     }
     crate::edit::ensure_within(root, &arrow_path)?;
@@ -214,13 +221,13 @@ pub fn scaffold_instruction_files(root: &Path) -> Result<Vec<PathBuf>, std::io::
     let claude_path = root.join("CLAUDE.md");
     let mut created = Vec::new();
 
-    if !agents_path.exists() {
+    if !entry_exists(&agents_path) {
         crate::edit::ensure_within(root, &agents_path)?;
         std::fs::write(&agents_path, render_agents_md(root))?;
         created.push(agents_path.clone());
     }
 
-    if !claude_path.exists() {
+    if !entry_exists(&claude_path) {
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("AGENTS.md", &claude_path)?;

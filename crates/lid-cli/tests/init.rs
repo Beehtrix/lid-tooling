@@ -397,3 +397,25 @@ fn every_accepted_init_passes_its_own_gate() {
             .code(0);
     }
 }
+
+#[test]
+fn init_can_be_retried_after_a_failed_step() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("docs")).unwrap();
+    fs::write(dir.path().join("docs/intent"), "not a directory").unwrap();
+
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--root", dir.path().to_str().unwrap(), "init"])
+        .assert()
+        .failure();
+    assert!(!dir.path().join("docs/arrows/index.yaml").exists());
+
+    fs::remove_file(dir.path().join("docs/intent")).unwrap();
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--root", dir.path().to_str().unwrap(), "init"])
+        .assert()
+        .success();
+    assert!(dir.path().join("docs/intent/core/core-specs.md").exists());
+}

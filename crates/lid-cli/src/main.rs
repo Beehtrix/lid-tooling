@@ -268,14 +268,6 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
     fs::create_dir_all(dir.join("docs").join("arrows").join(seg))
         .with_context(|| format!("creating docs/arrows/{seg}/"))?;
 
-    fs::write(
-        &index_path,
-        format!(
-            "schema_version: 2\narrows:\n  {seg}:\n    status: UNMAPPED\n    detail: {detail}\n"
-        ),
-    )
-    .context("writing docs/arrows/index.yaml")?;
-
     let arrow_created = lid_core::scaffold::scaffold_arrow_doc(&dir, &detail, seg, None)
         .with_context(|| format!("writing docs/arrows/{detail}"))?
         .is_some();
@@ -283,6 +275,16 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
         .with_context(|| format!("scaffolding docs/intent/{seg}/"))?;
     let instructions_written = lid_core::scaffold::scaffold_instruction_files(&dir)
         .context("writing AGENTS.md / CLAUDE.md")?;
+
+    // index.yaml is written last: every step before it skips existing files,
+    // so a failed init can simply be retried.
+    fs::write(
+        &index_path,
+        format!(
+            "schema_version: 2\narrows:\n  {seg}:\n    status: UNMAPPED\n    detail: {detail}\n"
+        ),
+    )
+    .context("writing docs/arrows/index.yaml")?;
 
     let intent_dir = dir.join("docs").join("intent").join(seg);
     let specs_created = intent_written.contains(&intent_dir.join(format!("{seg}-specs.md")));
