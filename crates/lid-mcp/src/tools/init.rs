@@ -37,11 +37,8 @@ pub struct InitOutput {
 pub async fn lid_init(input: InitInput) -> Result<String, ErrorData> {
     let path = input.path.clone();
     let segment = input.segment.clone();
-    let spec_prefix = input
-        .spec_prefix
-        .clone()
-        .unwrap_or_else(|| segment.to_uppercase());
-    tokio::task::spawn_blocking(move || init_blocking(&path, &segment, &spec_prefix))
+    let spec_prefix = input.spec_prefix.clone();
+    tokio::task::spawn_blocking(move || init_blocking(&path, &segment, spec_prefix.as_deref()))
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         .map_err(ErrorData::from)
@@ -51,16 +48,34 @@ pub async fn lid_init(input: InitInput) -> Result<String, ErrorData> {
         })
 }
 
-fn init_blocking(path: &str, segment: &str, spec_prefix: &str) -> Result<InitOutput, McpToolError> {
+fn init_blocking(
+    path: &str,
+    segment: &str,
+    explicit_prefix: Option<&str>,
+) -> Result<InitOutput, McpToolError> {
     if !is_valid_segment(segment) {
         return Err(McpToolError::InvalidSegmentId(format!(
             "'{segment}': must be lowercase kebab-case, starting with a letter and not ending with '-'"
         )));
     }
+    let derived;
+    let spec_prefix = if let Some(p) = explicit_prefix {
+        p
+    } else {
+        derived = segment.to_uppercase();
+        derived.as_str()
+    };
     if !lid_core::spec_ids::is_valid_prefix(spec_prefix) {
-        return Err(McpToolError::InvalidInput(format!(
-            "spec prefix '{spec_prefix}' cannot start spec IDs: use upper-case groups such as AUTH or PAYMENT-GATEWAY"
-        )));
+        let msg = if explicit_prefix.is_some() {
+            format!(
+                "spec prefix '{spec_prefix}' cannot start spec IDs: use upper-case groups such as AUTH or PAYMENT-GATEWAY"
+            )
+        } else {
+            format!(
+                "segment '{segment}' gives the spec prefix '{spec_prefix}', which cannot start spec IDs: pass spec_prefix, such as AUTH or PAYMENT-GATEWAY"
+            )
+        };
+        return Err(McpToolError::InvalidInput(msg));
     }
 
     let root = std::fs::canonicalize(path)

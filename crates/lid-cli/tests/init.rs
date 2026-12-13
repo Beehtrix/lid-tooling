@@ -378,6 +378,28 @@ fn init_refuses_ids_that_would_not_load() {
     }
 }
 
+#[test]
+fn a_segment_whose_derived_prefix_is_invalid_is_blamed_on_the_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = assert_cmd::Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["init", "--segment", "a--b"])
+        .current_dir(dir.path())
+        .assert()
+        .code(2)
+        .stderr(contains("--segment 'a--b'"))
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(out).unwrap();
+    assert!(
+        !stderr.contains("invalid --spec-prefix"),
+        "blames a flag the user never passed: {stderr}"
+    );
+    assert!(stderr.contains("pass --spec-prefix"), "{stderr}");
+    assert!(!dir.path().join("docs").exists());
+}
+
 // @spec CLI-017
 #[test]
 fn every_accepted_init_passes_its_own_gate() {

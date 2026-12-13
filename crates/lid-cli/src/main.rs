@@ -287,7 +287,7 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
         .spec_prefix
         .clone()
         .unwrap_or_else(|| seg.to_uppercase());
-    validate_init_ids(seg, &spec_prefix)?;
+    validate_init_ids(seg, &spec_prefix, args.spec_prefix.is_some())?;
     let detail = format!("{seg}/overview.md");
 
     fs::create_dir_all(dir.join("docs").join("arrows").join(seg))
@@ -388,11 +388,18 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
 
 /// Refuse before writing anything: a scaffold with an invalid segment ID or
 /// prefix would not load, and `lidc check` would fail on it.
-fn validate_init_ids(seg: &str, spec_prefix: &str) -> Result<()> {
+fn validate_init_ids(seg: &str, spec_prefix: &str, prefix_given: bool) -> Result<()> {
     lid_core::SegmentId::parse(seg).map_err(|e| {
         anyhow!("invalid --segment '{seg}': {e} (lowercase kebab-case, such as `core` or `payment-gateway`)")
     })?;
     if !lid_core::spec_ids::is_valid_prefix(spec_prefix) {
+        // A segment such as `a--b` is a valid segment ID, but its upper-cased
+        // default prefix is not.
+        if !prefix_given {
+            anyhow::bail!(
+                "invalid --segment '{seg}': it gives the spec prefix '{spec_prefix}', which cannot start spec IDs; pass --spec-prefix, such as AUTH or PAYMENT-GATEWAY"
+            );
+        }
         anyhow::bail!(
             "invalid --spec-prefix '{spec_prefix}': spec IDs need upper-case groups, such as AUTH or PAYMENT-GATEWAY"
         );

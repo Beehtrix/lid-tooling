@@ -415,7 +415,40 @@ async fn init_reports_its_files() {
         )
         .await;
         assert_eq!(r.is_error, Some(true), "segment {bad} accepted");
+        assert!(
+            !other.path().join("docs").exists(),
+            "segment {bad}: wrote files before refusing"
+        );
     }
+    for bad in ["auth", "AUTH-", "A--B"] {
+        let other = tempfile::tempdir().unwrap();
+        let r = raw(
+            &c,
+            "lid_init",
+            json!({"path": other.path(), "spec_prefix": bad}),
+        )
+        .await;
+        assert_eq!(r.is_error, Some(true), "prefix {bad} accepted");
+        assert!(
+            !other.path().join("docs").exists(),
+            "prefix {bad}: wrote files before refusing"
+        );
+    }
+    let other = tempfile::tempdir().unwrap();
+    let r = raw(
+        &c,
+        "lid_init",
+        json!({"path": other.path(), "segment": "a--b"}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true), "segment a--b accepted");
+    let text = r.content.first().and_then(|c| c.as_text()).unwrap();
+    assert!(
+        text.text.contains("segment 'a--b'"),
+        "the derived prefix is not traced to the segment: {}",
+        text.text
+    );
+    assert!(!other.path().join("docs").exists());
 }
 
 #[tokio::test]
