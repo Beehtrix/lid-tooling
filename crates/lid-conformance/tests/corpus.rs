@@ -8,7 +8,8 @@
 //! skipped, as is one named in `LID_CORPUS/.lid-corpus-skip` (one `name  reason` per line,
 //! `#` comments): a known-malformed index. A `` `code span` `` in the reason
 //! pins the error the entry is for; a listed project refused for anything
-//! else fails, and so does an entry no refused project used. Any other load
+//! else fails, and so does an entry no refused project used or a name
+//! listed twice. Any other load
 //! error is a regression, and so is a run where every project was skipped. Differences between the reference model and lid-core are listed for
 //! triage, since real projects use inputs the model does not cover
 //! (`.gitignore`, arrow-doc `### Tests` / `### Code` declarations).
@@ -73,23 +74,40 @@ fn skip_key(name: &str) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
-/// The entries of a `.lid-corpus-skip` file: `name  reason` per line, `#`
-/// comments and blank lines ignored.
-fn parse_skips(text: &str) -> BTreeMap<String, Skip> {
-    text.lines()
+/// The entries of a `.lid-corpus-skip` file (`name  reason` per line, `#`
+/// comments and blank lines ignored), and the names listed more than once.
+/// The last line for a name wins, so an earlier one would be dropped
+/// unseen: a duplicate is reported rather than collapsed.
+fn parse_skips(text: &str) -> (BTreeMap<String, Skip>, Vec<String>) {
+    let mut skips = BTreeMap::new();
+    let mut duplicates = Vec::new();
+    for l in text
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let (n, r) = l.split_once(char::is_whitespace).unwrap_or((l, "listed"));
-            let reason = r.trim().to_owned();
-            let expect = reason
-                .split('`')
-                .nth(1)
-                .filter(|s| !s.is_empty() && reason.matches('`').count() >= 2)
-                .map(str::to_owned);
-            (skip_key(n), Skip { reason, expect })
-        })
-        .collect()
+    {
+        let (n, r) = l.split_once(char::is_whitespace).unwrap_or((l, "listed"));
+        let reason = r.trim().to_owned();
+        let expect = reason
+            .split('`')
+            .nth(1)
+            .filter(|s| !s.is_empty() && reason.matches('`').count() >= 2)
+            .map(str::to_owned);
+        let key = skip_key(n);
+        if skips.insert(key.clone(), Skip { reason, expect }).is_some() {
+            duplicates.push(key);
+        }
+    }
+    (skips, duplicates)
+}
+
+/// The text of the skip file at `path`: empty when there is none, an error
+/// when it exists but cannot be read.
+fn read_skips(path: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        r => r,
+    }
 }
 
 /// What to do with a project lidc refused with `msg`.
@@ -134,6 +152,40 @@ fn stale_skips<'a>(skips: &'a BTreeMap<String, Skip>, used: &BTreeSet<String>) -
         .collect()
 }
 
+/// The run's use of the skip file: which entries a refused project used.
+struct SkipLedger<'a> {
+    skips: &'a BTreeMap<String, Skip>,
+    used: BTreeSet<String>,
+}
+
+impl<'a> SkipLedger<'a> {
+    fn new(skips: &'a BTreeMap<String, Skip>) -> Self {
+        Self {
+            skips,
+            used: BTreeSet::new(),
+        }
+    }
+
+    /// Classify a refusal of project `name`, recording the entry it used.
+    fn refused(&mut self, name: &str, msg: &str) -> Refusal {
+        let key = skip_key(name);
+        if self.skips.contains_key(&key) {
+            self.used.insert(key);
+        }
+        classify_refusal(name, msg, self.skips)
+    }
+
+    /// The hard failures for the entries no refused project used.
+    fn stale(&self) -> Vec<String> {
+        stale_skips(self.skips, &self.used)
+            .into_iter()
+            .map(|s| {
+                format!("{s}: stale .lid-corpus-skip entry: no project by that name was refused")
+            })
+            .collect()
+    }
+}
+
 fn lidc_json(root: &Path, args: &[&str]) -> (Option<i32>, Value) {
     let mut all = vec!["--root", root.to_str().unwrap(), "--json"];
     all.extend(args);
@@ -176,10 +228,14 @@ fn real_projects_load_and_every_surface_agrees() {
     );
     let mut hard = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
-    let known_skips = parse_skips(
-        &std::fs::read_to_string(Path::new(&dir).join(".lid-corpus-skip")).unwrap_or_default(),
+    let skip_path = Path::new(&dir).join(".lid-corpus-skip");
+    let (known_skips, duplicates) = parse_skips(
+        &read_skips(&skip_path).unwrap_or_else(|e| panic!("{}: {e}", skip_path.display())),
     );
-    let mut used_skips = BTreeSet::new();
+    for d in duplicates {
+        hard.push(format!("{d}: duplicate .lid-corpus-skip entry"));
+    }
+    let mut ledger = SkipLedger::new(&known_skips);
     let mut model_notes = String::new();
     let mut checked = 0usize;
 
@@ -199,10 +255,7 @@ fn real_projects_load_and_every_surface_agrees() {
             .as_str()
             .filter(|_| code == Some(2));
         if let Some(msg) = refusal {
-            if known_skips.contains_key(&name) {
-                used_skips.insert(name.clone());
-            }
-            match classify_refusal(&name, msg, &known_skips) {
+            match ledger.refused(&name, msg) {
                 Refusal::Skip(reason) => {
                     skipped.push(format!("{name}: {reason}: {msg}"));
                     writeln!(report, "| {name} | skipped | | | | | | | | |").unwrap();
@@ -374,11 +427,7 @@ fn real_projects_load_and_every_surface_agrees() {
         )
         .unwrap();
     }
-    for stale in stale_skips(&known_skips, &used_skips) {
-        hard.push(format!(
-            "{stale}: stale .lid-corpus-skip entry: no project by that name was refused"
-        ));
-    }
+    hard.extend(ledger.stale());
     report.push_str("\n## Skipped\n\n");
     if skipped.is_empty() {
         report.push_str("None.\n");
@@ -422,16 +471,54 @@ const SKIP_FILE: &str = "# known-malformed indexes\n\
 
 #[test]
 fn skip_entries_are_keyed_by_slash_path_and_may_pin_the_error() {
-    let skips = parse_skips(SKIP_FILE);
+    let (skips, duplicates) = parse_skips(SKIP_FILE);
+    assert_eq!(duplicates.len(), 0, "{duplicates:?}");
     assert_eq!(skips.keys().collect::<Vec<_>>(), ["b", "team/a"]);
     assert_eq!(skips["team/a"].expect.as_deref(), Some("arrows"));
     assert_eq!(skips["b"].expect, None);
     assert_eq!(skip_key(r"team\a"), "team/a");
+    let pin = |text: &str, key: &str| parse_skips(text).0[key].expect.clone();
+    // An unbalanced or empty code span pins nothing.
+    assert_eq!(pin("a  broken `arrows\n", "a"), None);
+    assert_eq!(pin("a  x `` y\n", "a"), None);
+    assert_eq!(pin("a\tr `p`\n", "a").as_deref(), Some("p"));
+    assert!(parse_skips(r"t\a  r").0.contains_key("t/a"));
+}
+
+#[test]
+fn duplicate_skip_entries_are_reported() {
+    let (skips, duplicates) = parse_skips("team/a  pinned (`arrows`)\nteam/a/  no pin\n");
+    assert_eq!(skips.len(), 1);
+    assert_eq!(duplicates, ["team/a"]);
+}
+
+#[test]
+fn an_unreadable_skip_file_is_an_error_and_a_missing_one_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_skips(&dir.path().join("none")).unwrap(), "");
+    assert!(read_skips(dir.path()).is_err());
+}
+
+#[test]
+fn a_run_reports_mismatched_and_stale_entries() {
+    let (skips, _) = parse_skips(SKIP_FILE);
+    let mut ledger = SkipLedger::new(&skips);
+    assert_eq!(
+        ledger.refused("team/a", "index.yaml: unknown field `parent`"),
+        Refusal::Mismatch {
+            expected: "arrows".to_owned()
+        }
+    );
+    assert_eq!(ledger.refused("c", "bad yaml"), Refusal::Fail);
+    assert_eq!(
+        ledger.stale(),
+        ["b: stale .lid-corpus-skip entry: no project by that name was refused"]
+    );
 }
 
 #[test]
 fn a_listed_refusal_is_skipped_only_for_the_error_it_pins() {
-    let skips = parse_skips(SKIP_FILE);
+    let (skips, _) = parse_skips(SKIP_FILE);
     assert_eq!(
         classify_refusal("team/a", "index.yaml: `arrows` must be a map", &skips),
         Refusal::Skip("segments are a list (`arrows` as a map)".to_owned())
@@ -456,7 +543,7 @@ fn a_listed_refusal_is_skipped_only_for_the_error_it_pins() {
 
 #[test]
 fn skip_entries_no_refused_project_used_are_stale() {
-    let skips = parse_skips(SKIP_FILE);
+    let (skips, _) = parse_skips(SKIP_FILE);
     let used = BTreeSet::from(["team/a".to_owned()]);
     assert_eq!(stale_skips(&skips, &used), ["b"]);
 }
@@ -482,7 +569,7 @@ fn refusal_of_a_version_lidc_should_read_is_a_hard_failure() {
 
 #[test]
 fn other_refusals_fail_unless_the_project_is_listed() {
-    let skips = parse_skips("p3 broken yaml\n");
+    let (skips, _) = parse_skips("p3 broken yaml\n");
     assert_eq!(classify_refusal("p1", "bad yaml", &skips), Refusal::Fail);
     assert_eq!(
         classify_refusal("p3", "bad yaml", &skips),
@@ -492,7 +579,7 @@ fn other_refusals_fail_unless_the_project_is_listed() {
 
 #[test]
 fn skip_file_has_comments_blank_lines_and_a_default_reason() {
-    let skips = parse_skips("# c\n\np3 broken yaml\nq\n");
+    let (skips, _) = parse_skips("# c\n\np3 broken yaml\nq\n");
     assert_eq!(skips.keys().collect::<Vec<_>>(), ["p3", "q"]);
     assert_eq!(skips["p3"].reason, "broken yaml");
     assert_eq!(skips["q"].reason, "listed");
