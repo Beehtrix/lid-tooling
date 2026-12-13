@@ -10,6 +10,14 @@ describe('DOCUMENT_SELECTOR', () => {
     test('sends JSON files to the server', () => {
         expect(DOCUMENT_SELECTOR).toContainEqual({ scheme: 'file', language: 'json' });
     });
+
+    // lid-lsp counts YAML under an `evals` directory as tests.
+    test('sends YAML eval cases to the server', () => {
+        expect(DOCUMENT_SELECTOR).toContainEqual({
+            scheme: 'file',
+            pattern: '**/evals/**/*.{yaml,yml}',
+        });
+    });
 });
 
 describe('IntelliJ plugin.xml', () => {

@@ -111,6 +111,12 @@ impl PathClassifier {
         }
     }
 
+    /// The paths the arrow docs declare as tests or code, relative to the
+    /// repo root: each covers the file it names and everything under it.
+    pub fn declared(&self) -> impl Iterator<Item = &Path> {
+        self.tests.iter().chain(&self.code).map(PathBuf::as_path)
+    }
+
     /// The kind of the file at `rel`, a path relative to the repo root.
     ///
     /// An entry covers the file it names and everything under a directory

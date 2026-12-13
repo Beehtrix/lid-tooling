@@ -290,6 +290,15 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_citation_in_an_eval_yaml_buffer_is_flagged() {
+        let repo = repo_with_spec("AUTH-001");
+        let diags =
+            diagnostics_for_buffer(&repo, Path::new("evals/c/case.yaml"), "# @spec NOPE-001\n");
+        assert_eq!(diags.len(), 1, "got {diags:?}");
+        assert!(diags[0].message.contains("NOPE-001"));
+    }
+
+    #[test]
     fn a_prose_mention_in_a_doc_buffer_is_not_a_reverse_orphan() {
         let repo = repo_with_spec("AUTH-001");
         let path = Path::new("/repo/docs/intent/auth/auth-lld.md");

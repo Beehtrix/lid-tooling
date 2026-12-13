@@ -15,8 +15,8 @@
 //! * **`didSave`** — the editor flushed a buffer to disk;
 //! * **`workspace/didChangeWatchedFiles`** — something outside the editor
 //!   (an AI agent, `git checkout`) changed files. Watchers for every file
-//!   a finding can come from ([`watcher_globs`]) are registered in
-//!   `initialized`.
+//!   a finding can come from are registered in `initialized`
+//!   ([`watcher_globs`]) and on each load ([`evidence_globs`]).
 //!
 //! Both go through one trailing debounce ([`RELOAD_DEBOUNCE`]) with a
 //! generation counter, so a burst of events causes one reload and an older
@@ -344,15 +344,22 @@ fn is_arrow_doc_buffer(uri: &Url) -> bool {
 
 /// The files whose change on disk can change a finding, as watcher globs:
 /// Markdown, the YAML under `docs/arrows/` (`index.yaml`, `stamps.yaml`),
-/// YAML eval cases, JSON (`spec_ids` citations, a baseline), and every
-/// extension `lid-core` counts as code.
+/// JSON (`spec_ids` citations, a baseline), every extension `lid-core`
+/// counts as code, and every file `lid-core` counts as a test by its path,
+/// whatever its extension. The test and code paths the arrow docs declare
+/// are in [`evidence_globs`].
 fn watcher_globs() -> Vec<String> {
     [
         "**/*.md",
         "**/docs/arrows/*.yaml",
-        "**/evals/**/*.yaml",
-        "**/evals/**/*.yml",
         "**/*.json",
+        "**/tests/**",
+        "**/test/**",
+        "**/evals/**",
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*_test.*",
+        "**/test_*",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -367,27 +374,30 @@ fn watcher_globs() -> Vec<String> {
 /// The registration ID of [`evidence_globs`]' watchers.
 const EVIDENCE_WATCHER: &str = "lid-evidence-watcher";
 
-/// What the project's settings read besides its files, as watcher globs:
-/// the JUnit files `settings.results` names, and with `settings.base` the
-/// git refs that can move it. A change there reloads the project, so
-/// re-running the tests or moving the base refreshes `proven-coverage` and
-/// `lost-links`.
+/// What the project reads that only its own files name, as watcher globs:
+/// the test and code paths its arrow docs declare, which hold citations in
+/// files of any extension; the JUnit files `settings.results` names; and
+/// with `settings.base` the git refs that can move it. A change there
+/// reloads the project, so re-running the tests or moving the base
+/// refreshes `proven-coverage` and `lost-links`.
 fn evidence_globs(repo: &LidRepo) -> Vec<String> {
     let settings = repo.settings();
-    let mut globs: Vec<String> = settings
-        .results
-        .iter()
-        .map(|p| {
-            let p = p.trim_start_matches("./");
-            // Relative to the project root, which may sit anywhere in the
-            // workspace.
-            if Path::new(p).is_absolute() {
-                p.to_owned()
-            } else {
-                format!("**/{p}")
-            }
-        })
+    let classifier = lid_core::parse::source::PathClassifier::from_arrow_docs(&repo.arrow_docs);
+    let mut globs: Vec<String> = classifier
+        .declared()
+        .map(|p| p.to_string_lossy())
+        .flat_map(|p| [format!("**/{p}"), format!("**/{p}/**")])
         .collect();
+    globs.extend(settings.results.iter().map(|p| {
+        let p = p.trim_start_matches("./");
+        // Relative to the project root, which may sit anywhere in the
+        // workspace.
+        if Path::new(p).is_absolute() {
+            p.to_owned()
+        } else {
+            format!("**/{p}")
+        }
+    }));
     if settings.base.is_some() {
         globs.extend(["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"].map(str::to_owned));
     }
@@ -460,7 +470,7 @@ pub struct State {
     /// named: a reload that has not moved it skips `git archive`.
     base_cache: Arc<StdMutex<BaseCache>>,
     /// The [`evidence_globs`] registered with the client, so they are
-    /// registered again only when the settings change.
+    /// registered again only when they change.
     evidence_watchers: Arc<Mutex<Vec<String>>>,
     /// Loads the repo; [`load`] but in tests.
     loader: Loader,
@@ -537,9 +547,8 @@ impl State {
         tokio::task::spawn_blocking(move || loader(&start, &cache)).await
     }
 
-    /// Watch what `repo`'s settings read besides its files
-    /// ([`evidence_globs`]), replacing the watchers registered for the
-    /// previous settings. Spawned, like the other client requests: awaiting
+    /// Watch what only `repo`'s own files name ([`evidence_globs`]),
+    /// replacing the watchers registered for the previous load. Spawned, like the other client requests: awaiting
     /// one in a handler blocks the dispatch loop that delivers its answer.
     fn watch_evidence(&self, repo: &LidRepo) {
         let globs = evidence_globs(repo);
@@ -577,7 +586,7 @@ impl State {
                 register_options: serde_json::to_value(opts).ok(),
             };
             // A client that cannot register watchers is not asked again
-            // until the settings change.
+            // until the globs change.
             if let Err(e) = client.register_capability(vec![reg]).await {
                 tracing::warn!(error = %e, "could not register the evidence watchers");
             }
@@ -1624,21 +1633,49 @@ mod tests {
     }
 
     #[test]
-    fn the_watchers_cover_every_file_lid_core_reads_citations_from() {
-        let globs = watcher_globs();
-        for ext in lid_core::parse::source::CODE_EXTENSIONS {
-            let glob = format!("**/*.{ext}");
-            assert!(globs.contains(&glob), "{glob} not watched");
+    fn every_file_lid_core_reads_a_citation_from_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let files = [
+            ("docs/arrows/index.yaml", "schema_version: 2\narrows: {}\n"),
+            (
+                "docs/arrows/auth.md",
+                "# Arrow: auth\n\n## References\n\n### Tests\n- `scenarios/`\n\n### Code\n- `tools/gen`\n",
+            ),
+            ("docs/arrows/stamps.yaml", "# @spec NOPE-001\n"),
+            ("scenarios/a.yaml", "# @spec NOPE-002\n"),
+            ("tools/gen", "# @spec NOPE-003\n"),
+            ("tests/data.txt", "@spec NOPE-004\n"),
+            ("tests/features/login.feature", "# @spec NOPE-005\n"),
+            ("test/fixture.cfg", "# @spec NOPE-006\n"),
+            ("evals/c/case.yaml", "# @spec NOPE-007\n"),
+            ("src/a.kt", "// @spec NOPE-008\n"),
+            ("src/login.spec.snap", "@spec NOPE-009\n"),
+            ("x.json", "{\"spec_ids\": [\"NOPE-010\"]}\n"),
+        ];
+        for (path, text) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
-        for glob in [
-            "**/evals/**/*.yaml",
-            "**/evals/**/*.yml",
-            "**/*.json",
-            "**/*.md",
-            "**/docs/arrows/*.yaml",
-        ] {
-            assert!(globs.iter().any(|g| g == glob), "{glob} not watched");
+        let repo = LidRepo::discover(root).unwrap();
+        let mut globs = globset::GlobSetBuilder::new();
+        for glob in watcher_globs().into_iter().chain(evidence_globs(&repo)) {
+            globs.add(globset::Glob::new(&glob).unwrap());
         }
+        let globs = globs.build().unwrap();
+        let cited: std::collections::BTreeSet<&Path> = repo
+            .citations
+            .iter()
+            .map(|c| c.file.strip_prefix(&repo.root).unwrap_or(&c.file))
+            .collect();
+        // Every fixture but the index and the arrow doc cites a spec.
+        assert_eq!(cited.len(), files.len() - 2, "{cited:?}");
+        let unwatched: Vec<_> = cited.iter().filter(|p| !globs.is_match(p)).collect();
+        assert!(
+            unwatched.is_empty(),
+            "unwatched citation files: {unwatched:?}"
+        );
     }
 
     /// A server driven in process: what it sends the client arrives on the
