@@ -108,7 +108,7 @@ cd extensions/intellij
 
 The bundled binary must be named `lid-lsp-<triple>`: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` or `x86_64-pc-windows-msvc.exe`.
 
-The real-IDE UI suite is `e2e/run-ui-tests.sh`. It starts IntelliJ with the plugin on a copy of `extensions/test-fixtures`, runs the `uiTest` task against it, and shuts the IDE down. The tests reach the IDE on ports 8082 (Remote Robot) and 9222 (the Navigator's DevTools), so the script refuses to start while anything listens on either. A passing run deletes the project copy and the IDE log; a failing one keeps them and prints where they are. It needs `lid-lsp` and `lidc` built (`LID_BIN_DIR`, default `target/debug`). CI runs it, and the VS Code suites, in `.github/workflows/ide-e2e.yml`.
+The real-IDE UI suite is `e2e/run-ui-tests.sh`. It starts IntelliJ with the plugin on a copy of `extensions/test-fixtures`, runs the `uiTest` task against it, and shuts the IDE down. The tests reach the IDE on ports 8082 (Remote Robot) and 9222 (the Navigator's DevTools), so the script refuses to start while anything listens on either. A passing run deletes the project copy and the IDE log (unless `UI_IDE_LOG` names it); a failing one keeps them and prints where they are. It needs `lid-lsp` and `lidc` built (`LID_BIN_DIR`, default `target/debug`). CI runs it, and the VS Code suites, in `.github/workflows/ide-e2e.yml`.
 
 ## Orca plugin
 
