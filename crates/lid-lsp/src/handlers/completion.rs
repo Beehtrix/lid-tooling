@@ -187,12 +187,19 @@ fn next_id_item(
 ) -> Option<CompletionItem> {
     let buffer_ids: Vec<SpecId> = spec_line_matches(text).map(|(_, m)| m.id).collect();
     let declared = frontmatter_prefix(text);
+    let design = path.parent().and_then(|dir| repo.design_prefix_in(dir));
     // Each way of finding no ID is logged at debug level: the completion is
     // just empty, and the log is the only place to see why.
-    let Some(prefix) = infer_file_prefix(declared.as_deref(), &buffer_ids, &repo.root, path) else {
+    let Some(prefix) = infer_file_prefix(
+        declared.as_deref(),
+        design.as_deref(),
+        &buffer_ids,
+        &repo.root,
+        path,
+    ) else {
         tracing::debug!(
             ?path,
-            "no next spec ID: no usable `prefix:` frontmatter, ID in the file, or prefix from its path"
+            "no next spec ID: no usable `prefix:` frontmatter, design-doc prefix, ID in the file, or prefix from its path"
         );
         return None;
     };
@@ -757,6 +764,25 @@ ok
         assert_eq!(
             next_id(&repo, SPECS, "- [ ] **", true).unwrap().label,
             "AUTH-001"
+        );
+    }
+
+    #[test]
+    fn design_doc_prefix_seeds_the_next_id() {
+        let mut repo = repo_with_specs(&[]);
+        repo.llds.push(lid_core::model::LldDoc {
+            path: repo
+                .root
+                .join("docs/intent/task-tracker/task-tracker-design.md"),
+            prefix: Some("TASK".into()),
+            decisions_table: false,
+            decisions: vec![],
+            spec_lines: vec![],
+        });
+        let uri = "file:///repo/docs/intent/task-tracker/task-tracker-specs.md";
+        assert_eq!(
+            next_id(&repo, uri, "- [ ] **", true).unwrap().label,
+            "TASK-001"
         );
     }
 

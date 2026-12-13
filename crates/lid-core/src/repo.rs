@@ -426,7 +426,14 @@ impl LidRepo {
     /// (LID 1.4 puts it there), when exactly one prefix is declared.
     #[must_use]
     pub fn design_prefix(&self, file: &SpecFile) -> Option<String> {
-        let dir = file.path.parent()?;
+        self.design_prefix_in(file.path.parent()?)
+    }
+
+    /// The `prefix:` declared by the design docs in `dir`, when exactly one
+    /// prefix is declared. Takes a folder so an editor can ask for a spec file
+    /// that is new or unsaved.
+    #[must_use]
+    pub fn design_prefix_in(&self, dir: &Path) -> Option<String> {
         let mut prefixes: Vec<&str> = self
             .llds
             .iter()
@@ -1133,6 +1140,46 @@ arrows:
             let r = repo(vec![file("docs/intent/auth/ui/ui-specs.md", None)]);
             assert_eq!(owners(&r, "AUTH-UI-001").len(), 1);
             assert_eq!(r.effective_prefix(&r.specs[0]).as_deref(), Some("AUTH-UI"));
+        }
+
+        #[test]
+        fn effective_prefix_takes_the_design_doc_between_specs_and_path() {
+            let design = |rel: &str, prefix: &str| crate::model::LldDoc {
+                path: PathBuf::from("/r").join(rel),
+                prefix: Some(prefix.into()),
+                decisions_table: false,
+                decisions: vec![],
+                spec_lines: vec![],
+            };
+            let prefix = |r: &LidRepo| r.effective_prefix(&r.specs[0]);
+            let mut r = repo(vec![file("docs/intent/seg/x-specs.md", None)]);
+            r.llds = vec![design("docs/intent/seg/x-design.md", "A")];
+            assert_eq!(prefix(&r).as_deref(), Some("A"));
+
+            r.specs[0].prefix = Some("S".into());
+            assert_eq!(prefix(&r).as_deref(), Some("S"));
+            r.specs[0].prefix = None;
+
+            r.llds.push(design("docs/intent/seg/y-design.md", " "));
+            assert_eq!(
+                prefix(&r).as_deref(),
+                Some("A"),
+                "a blank prefix is ignored"
+            );
+
+            r.llds.push(design("docs/intent/seg/z-design.md", "B"));
+            assert_eq!(
+                prefix(&r).as_deref(),
+                Some("SEG"),
+                "conflict falls back to the path"
+            );
+
+            r.llds = vec![design("docs/intent/other/x-design.md", "A")];
+            assert_eq!(
+                prefix(&r).as_deref(),
+                Some("SEG"),
+                "another folder does not apply"
+            );
         }
 
         #[test]

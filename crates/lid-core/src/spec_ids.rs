@@ -25,19 +25,23 @@ fn split_number(id: &str) -> Option<(&str, &str)> {
 ///
 /// In order of priority:
 /// 1. `declared`, the file's `prefix:` frontmatter, when not blank;
-/// 2. the prefix that occurs most often among `file_ids`, the IDs in the
+/// 2. `design`, the `prefix:` of the design doc in the file's folder;
+/// 3. the prefix that occurs most often among `file_ids`, the IDs in the
 ///    file in line order; a tie goes to the prefix of the last of them;
-/// 3. the prefix derived from the path (`docs/intent/auth/ui/…` → `AUTH-UI`);
-/// 4. the file name without `-specs.md`, uppercased.
+/// 4. the prefix derived from the path (`docs/intent/auth/ui/…` → `AUTH-UI`);
+/// 5. the file name without `-specs.md`, uppercased.
 #[must_use]
 pub fn infer_file_prefix(
     declared: Option<&str>,
+    design: Option<&str>,
     file_ids: &[SpecId],
     root: &Path,
     path: &Path,
 ) -> Option<String> {
-    if let Some(p) = declared.map(str::trim).filter(|p| !p.is_empty()) {
-        return Some(p.to_owned());
+    for p in [declared, design] {
+        if let Some(p) = p.map(str::trim).filter(|p| !p.is_empty()) {
+            return Some(p.to_owned());
+        }
     }
     if let Some(p) = most_frequent_prefix(file_ids) {
         return Some(p.to_owned());
@@ -192,7 +196,7 @@ mod tests {
 
     fn infer(declared: Option<&str>, list: &[&str], rel: &str) -> Option<String> {
         let root = PathBuf::from("/repo");
-        infer_file_prefix(declared, &ids(list), &root, &root.join(rel))
+        infer_file_prefix(declared, None, &ids(list), &root, &root.join(rel))
     }
 
     #[test]

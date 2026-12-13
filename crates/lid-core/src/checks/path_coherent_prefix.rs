@@ -304,6 +304,43 @@ mod tests {
         assert!(findings[0].remediation.is_some());
     }
 
+    fn with_design_prefix(spec_prefix: &str) -> LidRepo {
+        let mut repo = make_repo(
+            "/fake/root",
+            vec![(
+                "docs/intent/task-tracker/task-tracker-specs.md",
+                Some(spec_prefix),
+            )],
+        );
+        repo.llds.push(crate::model::LldDoc {
+            path: repo
+                .root
+                .join("docs/intent/task-tracker/task-tracker-design.md"),
+            prefix: Some("TASK".into()),
+            decisions_table: false,
+            decisions: vec![],
+            spec_lines: vec![],
+        });
+        repo
+    }
+
+    #[test]
+    fn design_doc_prefix_replaces_the_folder_path() {
+        let found = PathCoherentPrefixCheck.run(&with_design_prefix("TASK"));
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn warning_when_declared_prefix_differs_from_design_doc() {
+        let findings = PathCoherentPrefixCheck.run(&with_design_prefix("TT"));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].message.contains("design doc's prefix `TASK`"),
+            "message: {}",
+            findings[0].message
+        );
+    }
+
     #[test]
     fn spec_file_produces_spec_line_using_helper() {
         // Ensure the spec_line helper itself doesn't panic.

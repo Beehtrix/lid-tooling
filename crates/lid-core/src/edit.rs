@@ -335,13 +335,23 @@ pub fn add_spec_in(
     }
 
     // The prefix an existing file's IDs use, as editors infer it for
-    // completion: its declared `prefix:`, else the one its specs already use.
+    // completion: its declared `prefix:`, else its design doc's, else the one
+    // its specs already use.
     // A file with neither, or a new file, takes the ID's own prefix.
     let (path, expected) = if let Some(sf) = repo.segment_spec_file(segment.as_str()) {
         let ids: Vec<SpecId> = sf.specs.iter().map(|s| s.id.clone()).collect();
         let declared = sf.prefix.as_deref().filter(|p| !p.trim().is_empty());
         let expected = (declared.is_some() || !ids.is_empty())
-            .then(|| crate::spec_ids::infer_file_prefix(declared, &ids, &repo.root, &sf.path))
+            .then(|| {
+                let design = repo.design_prefix(sf);
+                crate::spec_ids::infer_file_prefix(
+                    declared,
+                    design.as_deref(),
+                    &ids,
+                    &repo.root,
+                    &sf.path,
+                )
+            })
             .flatten();
         (repo.root.join(&sf.path), expected)
     } else {
