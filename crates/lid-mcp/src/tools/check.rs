@@ -14,9 +14,9 @@ pub struct CheckInput {
     /// Absolute path to the LID project root.
     pub project_root: String,
     /// Optional list of check IDs to run, kebab-case as `lidc check --only`
-    /// takes them (e.g. "reverse-orphan"). When absent all checks run. An
-    /// unknown ID is an error. When absent the project's `settings.checks`
-    /// run, or every check.
+    /// takes them (e.g. "reverse-orphan"). An unknown ID is an error. When
+    /// absent, the project's `settings.checks` run, else every check except
+    /// the opt-in ones.
     #[serde(default)]
     pub checks: Vec<String>,
     /// Optional baseline file, relative to the project root, as

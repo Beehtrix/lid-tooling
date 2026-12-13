@@ -270,6 +270,12 @@ async fn check_counts_each_severity() {
         "tests/ghost.rs",
         "// @spec AUTH-999\n// @spec AUTH-998\n",
     );
+    // An unrecognised References subsection (arrow-doc-structure info).
+    write(
+        dir.path(),
+        "docs/arrows/billing/overview.md",
+        "# billing\n\n## References\n\n### Ears\n\n- docs/intent/billing/billing-specs.md\n",
+    );
     let root = dir.path().to_string_lossy().into_owned();
     let c = connect().await;
     let v = ok(&c, "lid_check", json!({"project_root": root, "checks": ["reverse-orphan", "spec-status-counts", "arrow-doc-structure"]})).await;
@@ -291,9 +297,50 @@ async fn check_counts_each_severity() {
         (Some(2), Some(1)),
         "{v}"
     );
+    assert_eq!(count("info"), 1, "{v}");
+    // total counts infos too, not only errors and warnings.
+    assert_eq!(v["total"].as_u64(), Some(4), "{v}");
     assert_eq!(
         v["total"].as_u64().unwrap() as usize,
         v["findings"].as_array().unwrap().len()
+    );
+}
+
+#[tokio::test]
+async fn lid_check_rejects_unknown_check_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+    for checks in [json!(["nope"]), json!(["reverse-orphan", "nope"])] {
+        let r = raw(
+            &c,
+            "lid_check",
+            json!({"project_root": root, "checks": checks}),
+        )
+        .await;
+        assert_eq!(r.is_error, Some(true), "{checks}: {r:?}");
+        assert!(format!("{r:?}").contains("nope"), "{r:?}");
+    }
+}
+
+#[tokio::test]
+async fn lid_check_reports_discovered_root() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let sub = dir.path().join("docs/intent");
+    let c = connect().await;
+    let v = ok(
+        &c,
+        "lid_check",
+        json!({"project_root": sub.to_string_lossy()}),
+    )
+    .await;
+    let want = fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(
+        v["root"].as_str(),
+        Some(want.to_string_lossy().as_ref()),
+        "{v}"
     );
 }
 
