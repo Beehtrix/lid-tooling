@@ -831,12 +831,15 @@ impl State {
     /// buffer was closed meanwhile.
     async fn publish_diagnostics_for(&self, uri: Url) {
         // Before the lock: a first discovery publishes the workspace itself.
-        let Some(repo) = self.get_repo(&uri).await else {
+        if self.get_repo(&uri).await.is_none() {
+            return;
+        }
+        let _publishing = self.publish_lock.lock().await;
+        // Read again under the lock: a reload that held it meanwhile may
+        // have replaced or dropped the repo and published from that.
+        let Some(repo) = self.repo.read().await.clone() else {
             return;
         };
-        let _publishing = self.publish_lock.lock().await;
-        // A reload may have landed while this waited for the lock.
-        let repo = self.repo.read().await.clone().unwrap_or(repo);
         let Some(doc) = self.store.get(uri.as_str()) else {
             return;
         };
@@ -1857,5 +1860,244 @@ mod tests {
         assert_eq!(state.last_load_error.lock().await.as_deref(), Some("g2"));
         let stored: Vec<PathBuf> = state.workspace_diags.read().await.keys().cloned().collect();
         assert_eq!(stored, [PathBuf::from("/g2/index.yaml")]);
+    }
+
+    /// What a test saw of one `publishDiagnostics`.
+    #[derive(Debug)]
+    struct Publish {
+        uri: String,
+        version: Option<i64>,
+        diagnostics: usize,
+    }
+
+    /// An initialized server on a LID repo with no specs, and every
+    /// `publishDiagnostics` it sends. The tests hold `publish_lock` as a
+    /// reload does, so a publish that does not wait for it shows up early.
+    struct Harness {
+        _dir: tempfile::TempDir,
+        _service: tower_lsp::LspService<LidServer>,
+        state: Arc<State>,
+        repo: Box<LidRepo>,
+        uri: Url,
+        published: Arc<std::sync::Mutex<Vec<Publish>>>,
+    }
+
+    impl Harness {
+        async fn start() -> Self {
+            use futures::StreamExt;
+            use tower::Service;
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            std::fs::create_dir_all(root.join("docs/arrows")).unwrap();
+            std::fs::write(
+                root.join("docs/arrows/index.yaml"),
+                "schema_version: 2\narrows: {}\n",
+            )
+            .unwrap();
+            let repo = Box::new(LidRepo::discover(&root).unwrap());
+            let uri = Url::from_file_path(root.join("src/x.rs")).unwrap();
+
+            let (mut service, mut socket) = tower_lsp::LspService::new(LidServer::new);
+            let state = Arc::clone(&service.inner().state);
+            let published = Arc::new(std::sync::Mutex::new(Vec::new()));
+            tokio::spawn({
+                let published = Arc::clone(&published);
+                async move {
+                    while let Some(message) = socket.next().await {
+                        if message.method() != "textDocument/publishDiagnostics" {
+                            continue;
+                        }
+                        let params = message.params().unwrap();
+                        published.lock().unwrap().push(Publish {
+                            uri: params["uri"].as_str().unwrap().to_owned(),
+                            version: params["version"].as_i64(),
+                            diagnostics: params["diagnostics"].as_array().unwrap().len(),
+                        });
+                    }
+                }
+            });
+            std::future::poll_fn(|cx| service.poll_ready(cx))
+                .await
+                .unwrap();
+            let initialize = tower_lsp::jsonrpc::Request::build("initialize")
+                .params(serde_json::json!({ "capabilities": {} }))
+                .id(1)
+                .finish();
+            service.call(initialize).await.unwrap();
+            Self {
+                _dir: dir,
+                _service: service,
+                state,
+                repo,
+                uri,
+                published,
+            }
+        }
+
+        fn server(&self) -> LidServer {
+            LidServer {
+                state: Arc::clone(&self.state),
+            }
+        }
+
+        /// Run every other task until it finishes or waits (the runtime has
+        /// one thread, so they run only while this one yields).
+        async fn settle() {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        /// The (version, diagnostic count) of each publish for the buffer.
+        fn publishes(&self) -> Vec<(Option<i64>, usize)> {
+            self.published
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.uri == self.uri.as_str())
+                .map(|p| (p.version, p.diagnostics))
+                .collect()
+        }
+
+        fn clear(&self) {
+            self.published.lock().unwrap().clear();
+        }
+    }
+
+    const UNKNOWN_CITATION: &str = "// @spec NOPE-001\n";
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_edit_during_a_reload_uses_the_reloaded_repo() {
+        let h = Harness::start().await;
+        h.state.store_repo(h.repo.clone()).await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), UNKNOWN_CITATION.into(), 1);
+
+        let reloading = h.state.publish_lock.lock().await;
+        let edit = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move { server.publish_diagnostics_for(uri).await }
+        });
+        Harness::settle().await;
+        // The reload finds the repo gone and drops it.
+        *h.state.repo.write().await = None;
+        h.state
+            .publish_workspace_locked(WorkspaceMap::new(), false, check_summary::no_project())
+            .await;
+        drop(reloading);
+        edit.await.unwrap();
+        Harness::settle().await;
+
+        let publishes = h.publishes();
+        assert_eq!(publishes.last(), Some(&(Some(1), 0)), "{publishes:?}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_edit_during_a_reload_publishes_after_it() {
+        let h = Harness::start().await;
+        h.state.store_repo(h.repo.clone()).await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), "fn a() {}\n".into(), 1);
+
+        let reloading = h.state.publish_lock.lock().await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), UNKNOWN_CITATION.into(), 2);
+        let edit = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move { server.publish_diagnostics_for(uri).await }
+        });
+        Harness::settle().await;
+        // The reload's publish of the buffer, from the text it read before the edit.
+        h.state
+            .client
+            .publish_diagnostics(h.uri.clone(), Vec::new(), Some(1))
+            .await;
+        drop(reloading);
+        edit.await.unwrap();
+        Harness::settle().await;
+
+        let publishes = h.publishes();
+        assert_eq!(publishes.last(), Some(&(Some(2), 1)), "{publishes:?}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_close_during_a_reload_publishes_after_it() {
+        let h = Harness::start().await;
+        h.state.store_repo(h.repo.clone()).await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), UNKNOWN_CITATION.into(), 1);
+
+        let reloading = h.state.publish_lock.lock().await;
+        let close = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move {
+                server
+                    .did_close(DidCloseTextDocumentParams {
+                        text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
+                    })
+                    .await;
+            }
+        });
+        Harness::settle().await;
+        // The reload's publish of the buffer, from a snapshot taken before the close.
+        h.state
+            .client
+            .publish_diagnostics(h.uri.clone(), Vec::new(), Some(1))
+            .await;
+        drop(reloading);
+        close.await.unwrap();
+        Harness::settle().await;
+
+        let publishes = h.publishes();
+        assert_eq!(publishes.last(), Some(&(None, 0)), "{publishes:?}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_buffer_closed_while_its_publish_waits_is_not_published() {
+        let h = Harness::start().await;
+        h.state.store_repo(h.repo.clone()).await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), UNKNOWN_CITATION.into(), 1);
+        h.clear();
+
+        let reloading = h.state.publish_lock.lock().await;
+        let edit = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move { server.publish_diagnostics_for(uri).await }
+        });
+        Harness::settle().await;
+        let close = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move {
+                server
+                    .did_close(DidCloseTextDocumentParams {
+                        text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
+                    })
+                    .await;
+            }
+        });
+        Harness::settle().await;
+        drop(reloading);
+        edit.await.unwrap();
+        close.await.unwrap();
+        Harness::settle().await;
+
+        assert_eq!(h.publishes(), [(None, 0)]);
     }
 }
