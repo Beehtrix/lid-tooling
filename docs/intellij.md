@@ -44,7 +44,7 @@ The widget changes when the server reloads, not while you type, so it says wheth
 
 ## Intent Navigator
 
-The **LID Navigator** tool window is on the right side of the IDE in a LID project. Opening it starts the language server if it is not running. [Intent Navigator](navigator.md) describes the page itself.
+The **LID Navigator** tool window is on the right side of the IDE in a LID project. Opening it starts the language server if it is enabled and not running; a server you stopped or disabled stays stopped, and the window says so. [Intent Navigator](navigator.md) describes the page itself.
 
 The Navigator gets its graph from `lid-lsp` and sends every edit to it. If `lid.serverPath` points at an older `lid-lsp`, the window says "This lid-lsp does not support the Navigator; update it or clear lid.serverPath".
 
