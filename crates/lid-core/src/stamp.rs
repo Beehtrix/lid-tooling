@@ -23,14 +23,23 @@
 //! - The first non-blank line after the citation line is the *header*; its
 //!   indentation is the block's `base`.
 //! - A line indented deeper than `base` belongs to the block.
-//! - A non-blank line at indentation `base` or less ends the block once a
-//!   line deeper than `base` has been seen, or straight away when it is
-//!   indented less than `base`. Until then, lines at `base` (attributes,
-//!   decorators, a signature) belong to it.
-//! - A line ending the block that starts with a closer (`}`, `)`, `]` or the
-//!   word `end`) is included in it; any other is not.
-//! - A later line holding an `@spec` citation at indentation `base` or less
-//!   ends the block and is not included.
+//! - A line holding an `@spec` citation (as the parser finds them, so not
+//!   one inside a string) at indentation `base` or less ends the block and
+//!   is not included.
+//! - A non-blank line indented less than `base` ends the block; it is
+//!   included when it starts with a closer (`}`, `)`, `]` or the word `end`).
+//! - A citation *inside a body* is one whose enclosing line (the nearest
+//!   line above indented less) does not open a container (`mod`, `impl`,
+//!   `class`, `object`, `describe`, `suite`, …). Its lines at `base` are
+//!   statements and belong to the block, so it runs to the closer of the
+//!   enclosing body.
+//! - Otherwise lines at `base` (attributes, decorators, a signature) belong
+//!   to the block until a line deeper than `base` has been seen; then a line
+//!   at `base` that is not a closer ends it and is not included.
+//! - A closer at `base` that is a `}` or `end` and closes every bracket
+//!   opened on the block's lines at `base` is included and ends the block.
+//!   Any other closer at `base` (`) {`, `):`, `)]` ending a multi-line
+//!   signature or attribute) is included and the block goes on.
 //! - The end of the file ends the block.
 //!
 //! So a Rust `#[test] fn … { … }` block runs to its closing brace, a Python
@@ -467,10 +476,15 @@ fn spec_hash(
         .into_iter()
         .map(|(file, line)| {
             let rel = file.strip_prefix(root).unwrap_or(file);
+            let cited: BTreeSet<usize> = citations
+                .iter()
+                .filter(|c| c.file == file)
+                .map(|c| c.line)
+                .collect();
             let text = files.get(root, rel);
             (
                 rel.to_string_lossy().replace('\\', "/"),
-                normalize_block(&test_block(text, line)),
+                normalize_block(&test_block(text, line, &cited)),
             )
         })
         .collect();
@@ -521,17 +535,20 @@ impl Fnv1a {
 }
 
 /// The lines of the test block of the citation on 1-based `line` of `text`,
-/// by the rule in the module docs.
+/// by the rule in the module docs. `citations` holds the 1-based lines of
+/// `text` that carry an `@spec` citation.
 #[must_use]
-pub fn test_block(text: &str, line: usize) -> Vec<&str> {
+pub fn test_block<'a>(text: &'a str, line: usize, citations: &BTreeSet<usize>) -> Vec<&'a str> {
     let lines: Vec<&str> = text.lines().collect();
     let Some(start) = line.checked_sub(1).filter(|&i| i < lines.len()) else {
         return Vec::new();
     };
+    let in_body = in_body(&lines[..start], indent(lines[start]));
     let mut out = vec![lines[start]];
     let mut base = None;
     let mut deeper = false;
-    for &l in &lines[start + 1..] {
+    let mut depth = 0i64;
+    for (i, &l) in lines.iter().enumerate().skip(start + 1) {
         let trimmed = l.trim();
         if trimmed.is_empty() {
             out.push(l);
@@ -540,6 +557,7 @@ pub fn test_block(text: &str, line: usize) -> Vec<&str> {
         let ind = indent(l);
         let Some(b) = base else {
             base = Some(ind);
+            depth += bracket_depth(trimmed);
             out.push(l);
             continue;
         };
@@ -548,15 +566,28 @@ pub fn test_block(text: &str, line: usize) -> Vec<&str> {
             out.push(l);
             continue;
         }
-        if trimmed.contains("@spec") {
+        if citations.contains(&(i + 1)) {
             break;
         }
-        if is_closer(trimmed) {
-            out.push(l);
+        if ind < b {
+            if is_closer(trimmed) {
+                out.push(l);
+            }
             break;
         }
-        if deeper || ind < b {
-            break;
+        if !in_body {
+            depth += bracket_depth(trimmed);
+            if is_closer(trimmed) {
+                if closes_scope(trimmed) && depth <= 0 {
+                    out.push(l);
+                    break;
+                }
+                // The end of a multi-line signature or attribute: what
+                // follows still belongs to the test.
+                deeper = false;
+            } else if deeper {
+                break;
+            }
         }
         out.push(l);
     }
@@ -564,6 +595,63 @@ pub fn test_block(text: &str, line: usize) -> Vec<&str> {
         out.pop();
     }
     out
+}
+
+/// Whether a citation indented `ind` after `before` sits inside a body
+/// rather than in front of an item: its enclosing line (the nearest one
+/// indented less) exists and does not open a container such as a module,
+/// class or `describe`.
+fn in_body(before: &[&str], ind: usize) -> bool {
+    before
+        .iter()
+        .rev()
+        .find(|l| !l.trim().is_empty() && indent(l) < ind)
+        .is_some_and(|l| !opens_container(l.trim()))
+}
+
+/// Whether `trimmed` opens a container of tests, judged by its words before
+/// the first `(` or quote, so names and arguments do not count.
+fn opens_container(trimmed: &str) -> bool {
+    const CONTAINERS: [&str; 14] = [
+        "mod",
+        "impl",
+        "trait",
+        "class",
+        "object",
+        "interface",
+        "struct",
+        "enum",
+        "module",
+        "namespace",
+        "defmodule",
+        "describe",
+        "context",
+        "suite",
+    ];
+    let head = trimmed
+        .split(['(', '"', '\'', '`'])
+        .next()
+        .unwrap_or_default();
+    head.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| CONTAINERS.contains(&w))
+}
+
+/// Openers minus closers among `{`, `(` and `[` on a line.
+fn bracket_depth(trimmed: &str) -> i64 {
+    trimmed
+        .chars()
+        .map(|c| match c {
+            '{' | '(' | '[' => 1,
+            '}' | ')' | ']' => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Whether a closer line can close the test itself: a `}` or `end`, not
+/// only `)` or `]`, which close a signature or attribute.
+fn closes_scope(trimmed: &str) -> bool {
+    !trimmed.starts_with([')', ']']) || trimmed.contains('}')
 }
 
 /// A block's lines trimmed, without blank ones, joined by newlines.
@@ -640,11 +728,11 @@ mod tests {
     fn block_edges_follow_indentation_tabs_and_closers() {
         // A dedent to a line that is no closer ends the block before it.
         let text = "fn a() {\n    // @spec A-1\n    check();\nlet x = 1;\n";
-        assert_eq!(test_block(text, 2), ["    // @spec A-1", "    check();"]);
+        assert_eq!(block(text, 2), ["    // @spec A-1", "    check();"]);
         // A tab counts as four columns, so it is level with four spaces.
         let text = "// @spec A-1\n    #[test]\n\tfn a() {\n        x();\n    }\n";
         assert_eq!(
-            test_block(text, 1),
+            block(text, 1),
             [
                 "// @spec A-1",
                 "    #[test]",
@@ -655,17 +743,14 @@ mod tests {
         );
         // `end_of_x` is a word, not Ruby's `end`.
         let text = "# @spec A-1\nit 'works' do\n  check\nend_of_suite\n";
-        assert_eq!(
-            test_block(text, 1),
-            ["# @spec A-1", "it 'works' do", "  check"]
-        );
+        assert_eq!(block(text, 1), ["# @spec A-1", "it 'works' do", "  check"]);
     }
 
     #[test]
     fn a_rust_block_runs_to_its_closing_brace() {
         let text = "use x;\n\n// @spec A-1\n#[test]\n#[ignore]\nfn a() {\n    let v = 1;\n\n    assert!(v == 1);\n}\n\nfn b() {}\n";
         assert_eq!(
-            test_block(text, 3),
+            block(text, 3),
             [
                 "// @spec A-1",
                 "#[test]",
@@ -683,7 +768,7 @@ mod tests {
     fn a_python_block_ends_at_the_next_line_back_at_its_indentation() {
         let text = "# @spec A-1\n@pytest.mark.slow\ndef test_a():\n    x = 1\n    assert x\n\ndef test_b():\n    pass\n";
         assert_eq!(
-            test_block(text, 1),
+            block(text, 1),
             [
                 "# @spec A-1",
                 "@pytest.mark.slow",
@@ -697,24 +782,21 @@ mod tests {
     #[test]
     fn a_block_ends_at_the_next_citation() {
         let text = "// @spec A-1\n#[test]\n// @spec A-2\nfn a() {\n}\n";
-        assert_eq!(test_block(text, 1), ["// @spec A-1", "#[test]"]);
-        assert_eq!(test_block(text, 3), ["// @spec A-2", "fn a() {", "}"]);
+        assert_eq!(block(text, 1), ["// @spec A-1", "#[test]"]);
+        assert_eq!(block(text, 3), ["// @spec A-2", "fn a() {", "}"]);
     }
 
     #[test]
     fn a_citation_inside_a_body_runs_to_the_closing_brace() {
         let text = "fn a() {\n    // @spec A-1\n    check();\n}\nfn b() {}\n";
-        assert_eq!(
-            test_block(text, 2),
-            ["    // @spec A-1", "    check();", "}"]
-        );
+        assert_eq!(block(text, 2), ["    // @spec A-1", "    check();", "}"]);
     }
 
     #[test]
     fn a_ruby_block_includes_its_end() {
         let text = "# @spec A-1\nit 'works' do\n  expect(1).to eq 1\nend\nendpoint\n";
         assert_eq!(
-            test_block(text, 1),
+            block(text, 1),
             ["# @spec A-1", "it 'works' do", "  expect(1).to eq 1", "end"]
         );
         assert!(!is_closer("endpoint()"));
@@ -722,14 +804,131 @@ mod tests {
 
     #[test]
     fn the_end_of_file_ends_a_block() {
-        assert_eq!(test_block("x\n// @spec A-1\n", 2), ["// @spec A-1"]);
-        assert_eq!(test_block("x\n", 5), Vec::<&str>::new());
+        assert_eq!(block("x\n// @spec A-1\n", 2), ["// @spec A-1"]);
+        assert_eq!(block("x\n", 5), Vec::<&str>::new());
+    }
+
+    /// The block of the citation on `line`, knowing the text's citations.
+    fn block(text: &str, line: usize) -> Vec<&str> {
+        let cited = crate::parse::source::find_citations_in_text(Path::new("t.rs"), text)
+            .into_iter()
+            .map(|c| c.line + 1)
+            .collect();
+        test_block(text, line, &cited)
+    }
+
+    #[test]
+    fn a_nested_block_at_the_base_does_not_end_a_body_citation() {
+        let text = "fn a() {\n    // @spec A-1\n    let x = 1;\n    if x {\n        foo();\n    }\n    assert!(x);\n}\nfn b() {}\n";
+        assert_eq!(
+            block(text, 2),
+            [
+                "    // @spec A-1",
+                "    let x = 1;",
+                "    if x {",
+                "        foo();",
+                "    }",
+                "    assert!(x);",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_multi_line_rust_signature_keeps_the_body() {
+        let text =
+            "// @spec A-1\n#[test]\nfn a(\n    x: u8,\n) {\n    assert!(x);\n}\n\nfn b() {}\n";
+        assert_eq!(
+            block(text, 1),
+            [
+                "// @spec A-1",
+                "#[test]",
+                "fn a(",
+                "    x: u8,",
+                ") {",
+                "    assert!(x);",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_multi_line_python_signature_keeps_the_body() {
+        let text = "# @spec A-1\ndef test_a(\n    fixture,\n):\n    assert fixture\n\ndef test_b():\n    pass\n";
+        assert_eq!(
+            block(text, 1),
+            [
+                "# @spec A-1",
+                "def test_a(",
+                "    fixture,",
+                "):",
+                "    assert fixture"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_multi_line_attribute_keeps_the_function() {
+        let text = "// @spec A-1\n#[test_case(\n    1,\n)]\nfn a(x: u8) {\n    assert!(x);\n}\nfn b() {}\n";
+        assert_eq!(
+            block(text, 1),
+            [
+                "// @spec A-1",
+                "#[test_case(",
+                "    1,",
+                ")]",
+                "fn a(x: u8) {",
+                "    assert!(x);",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_test_in_a_container_still_ends_at_its_closer() {
+        let text = "class TestA:\n    # @spec A-1\n    def test_a(self):\n        assert 1\n\n    def test_b(self):\n        pass\n";
+        assert_eq!(
+            block(text, 2),
+            [
+                "    # @spec A-1",
+                "    def test_a(self):",
+                "        assert 1"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_spec_substring_in_a_string_does_not_end_the_block() {
+        let text = "fn a() {\n    // @spec A-1\n    let a = 1;\n    let src = \"// @spec X-1\";\n    assert!(check(src));\n}\n";
+        assert_eq!(
+            block(text, 2),
+            [
+                "    // @spec A-1",
+                "    let a = 1;",
+                "    let src = \"// @spec X-1\";",
+                "    assert!(check(src));",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn hash_format_is_stable() {
+        // Every committed stamps.yaml entry holds this format's output: a
+        // change here marks all of them stale.
+        assert_eq!(
+            hash(
+                "the system shall work.",
+                &[("tests/a.rs".into(), "// @spec A-1\nfn a() {\n}".into())]
+            ),
+            "5125f043ecd69802"
+        );
     }
 
     fn block_hash(text: &str, file: &str, line: usize) -> String {
         hash(
             "the system shall work.",
-            &[(file.to_owned(), normalize_block(&test_block(text, line)))],
+            &[(file.to_owned(), normalize_block(&block(text, line)))],
         )
     }
 
@@ -745,7 +944,7 @@ mod tests {
         assert_eq!(
             hash(
                 "the  system\nshall   work.",
-                &[("tests/a.rs".into(), normalize_block(&test_block(a, 1)))]
+                &[("tests/a.rs".into(), normalize_block(&block(a, 1)))]
             ),
             h,
             "whitespace in the spec text is collapsed"
@@ -759,7 +958,7 @@ mod tests {
         let h = block_hash(a, "tests/a.rs", 1);
         assert_ne!(block_hash(edited, "tests/a.rs", 1), h);
         assert_ne!(block_hash(a, "tests/b.rs", 1), h);
-        let blocks = [("tests/a.rs".to_owned(), normalize_block(&test_block(a, 1)))];
+        let blocks = [("tests/a.rs".to_owned(), normalize_block(&block(a, 1)))];
         assert_ne!(hash("the system shall not work.", &blocks), h);
     }
 
@@ -1052,6 +1251,24 @@ mod tests {
 
         stamp(&repo, None, "ok").unwrap();
         assert_eq!(messages(&LidRepo::discover(dir.path()).unwrap()), []);
+    }
+
+    #[test]
+    fn staleness_warns_when_a_line_after_a_nested_block_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let test_file = dir.path().join("tests/d.rs");
+        let body = "#[test]\nfn d() {\n    // @spec AUTH-004\n    let x = 1;\n    if x == 1 {\n        foo();\n    }\n    assert!(x == 1);\n}\n";
+        fs::write(&test_file, body).unwrap();
+        stamp(&LidRepo::discover(dir.path()).unwrap(), None, "ok").unwrap();
+        fs::write(&test_file, body.replace("x == 1);", "x == 2);")).unwrap();
+
+        let findings = staleness(&LidRepo::discover(dir.path()).unwrap());
+        let got: Vec<(&str, Severity)> = findings
+            .iter()
+            .map(|f| (f.spec.as_ref().unwrap().as_str(), f.severity))
+            .collect();
+        assert_eq!(got, [("AUTH-004", Severity::Warning)]);
     }
 
     #[test]

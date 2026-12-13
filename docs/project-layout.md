@@ -509,11 +509,18 @@ The test block of a citation starts at the citation's line:
 
 - The first non-blank line after it is the header, and its indentation is the block's base.
 - Lines indented deeper than the base belong to the block.
-- A non-blank line at the base indentation or less ends the block once a deeper line has been seen, or straight away
-  when it is indented less than the base. Before that, lines at the base (attributes, decorators, a signature) belong
-  to the block.
-- A line that ends the block and starts with a closer (`}`, `)`, `]` or the word `end`) is included; any other is not.
-- A later `@spec` citation at the base indentation or less ends the block, and is not included.
+- A later `@spec` citation (as the parser finds them, so not one inside a string) at the base indentation or less
+  ends the block, and is not included.
+- A non-blank line indented less than the base ends the block; it is included when it starts with a closer (`}`, `)`,
+  `]` or the word `end`).
+- A citation inside a body is one whose enclosing line (the nearest line above indented less) does not open a
+  container (`mod`, `impl`, `class`, `object`, `describe`, `suite`, …). Its lines at the base are statements and belong
+  to the block, so it runs to the closer of the enclosing body.
+- Otherwise lines at the base (attributes, decorators, a signature) belong to the block until a deeper line has been
+  seen; then a line at the base that is not a closer ends the block and is not included.
+- A closer at the base that is a `}` or `end` and closes every bracket opened on the block's lines at the base is
+  included and ends the block. Any other closer at the base (`) {`, `):` or `)]` ending a multi-line signature or
+  attribute) is included and the block goes on.
 - The end of the file ends the block.
 
 So a Rust `#[test] fn … { … }` runs to its closing brace, a Python `def` to the next line back at its indentation, and a

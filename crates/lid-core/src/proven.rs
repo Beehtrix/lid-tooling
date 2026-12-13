@@ -125,6 +125,11 @@ struct Cited {
 fn cited_tests(repo: &LidRepo) -> BTreeMap<&crate::model::SpecId, Vec<Cited>> {
     let mut texts: BTreeMap<&Path, String> = BTreeMap::new();
     let mut out: BTreeMap<&crate::model::SpecId, Vec<Cited>> = BTreeMap::new();
+    // Each file's citation lines, where a test block stops.
+    let mut cited_lines: BTreeMap<&Path, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    for c in &repo.citations {
+        cited_lines.entry(&c.file).or_default().insert(c.line);
+    }
     for c in repo
         .citations
         .iter()
@@ -143,7 +148,11 @@ fn cited_tests(repo: &LidRepo) -> BTreeMap<&crate::model::SpecId, Vec<Cited>> {
         }
         out.entry(&c.id).or_default().push(Cited {
             rel: normalize(&rel.to_string_lossy()),
-            test: test_name(&crate::stamp::test_block(text, line)),
+            test: test_name(&crate::stamp::test_block(
+                text,
+                line,
+                &cited_lines[c.file.as_path()],
+            )),
         });
     }
     out
