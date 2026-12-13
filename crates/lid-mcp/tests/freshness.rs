@@ -152,6 +152,27 @@ async fn a_project_that_stops_loading_is_an_error_not_the_old_answer() {
 }
 
 #[tokio::test]
+async fn reload_error_reports_a_project_that_no_longer_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    let registry = RepoRegistry::new();
+
+    assert_eq!(registry.reload_error(dir.path()).await, None);
+
+    fs::write(
+        dir.path().join("docs/arrows/index.yaml"),
+        "schema_version: 2\narrows: [not, a, map\n",
+    )
+    .unwrap();
+
+    let err = registry.reload_error(dir.path()).await;
+    assert!(
+        err.as_deref().is_some_and(|e| e.contains("index.yaml")),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
 async fn write_tools_find_a_spec_added_outside_the_server() {
     let dir = tempfile::tempdir().unwrap();
     make_repo(dir.path());
