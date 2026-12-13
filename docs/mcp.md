@@ -92,7 +92,7 @@ The server's instructions to the client say the same: every tool takes `project_
 
 `lid-mcp` has 22 tools. Results are JSON text, except `lid_read_file` and `lid_get_decision`, which return the file's contents. A failed call returns a result with `isError` set and the text `error: <message>`, naming the problem, such as an unknown segment or a duplicate spec ID.
 
-The write tools (`lid_add_segment`, `lid_update_segment`, `lid_add_spec`, `lid_update_spec_status`, `lid_update_spec_text`, `lid_append_to_design_doc`, and `lid_fix` with `apply`) return `{action, rediscover_error}`: what was done, and why the project no longer loads after the write, or `null`.
+The write tools (`lid_add_segment`, `lid_update_segment`, `lid_add_spec`, `lid_update_spec_status`, `lid_update_spec_text`, and `lid_append_to_design_doc`) return `{action, rediscover_error}`: what was done, and why the project no longer loads after the write, or `null`. `lid_fix` returns `{applied, fixes}` instead, with `rediscover_error` added only when `apply` wrote a fix and the project no longer loads.
 
 ### File safety
 

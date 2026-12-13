@@ -569,7 +569,7 @@ fn cmd_fix(root: Option<&Path>, as_json: bool, args: &FixArgs) -> Result<ExitCod
                 serde_json::json!({
                     "check": f.check.as_str(),
                     "spec": f.spec.as_str(),
-                    "path": f.path.to_string_lossy().replace('\\', "/"),
+                    "path": f.path_str(),
                     "line": f.line,
                     "from": fix::status_word(f.from),
                     "to": fix::status_word(f.to),

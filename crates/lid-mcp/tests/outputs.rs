@@ -560,6 +560,42 @@ async fn fix_lists_marker_changes_and_writes_them_only_when_asked() {
     assert_eq!(r.is_error, Some(true));
 }
 
+#[tokio::test]
+async fn fix_checks_filter_limits_the_fixes() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let specs = dir.path().join("docs/intent/auth/auth-specs.md");
+    let mut text = fs::read_to_string(&specs).unwrap();
+    // Implemented and cited by nothing: a coverage fix.
+    text.push_str("- [x] **AUTH-004**: The system shall audit logins.\n");
+    fs::write(&specs, text).unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+
+    let fixed = |v: &Value| -> Vec<String> {
+        v["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["spec"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let v = ok(
+        &c,
+        "lid_fix",
+        json!({"project_root": root, "checks": ["coverage"]}),
+    )
+    .await;
+    assert_eq!(fixed(&v), ["AUTH-004"], "{v}");
+    let v = ok(
+        &c,
+        "lid_fix",
+        json!({"project_root": root, "checks": ["spec-status-counts"]}),
+    )
+    .await;
+    assert_eq!(fixed(&v), ["AUTH-002"], "{v}");
+}
+
 // @spec MCP-069
 #[tokio::test]
 async fn stamp_records_hashes_that_lid_check_compares() {

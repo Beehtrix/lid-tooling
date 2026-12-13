@@ -40,6 +40,13 @@ impl Fix {
     pub fn title(&self) -> String {
         format!("Mark {} {}", self.spec, status_word(self.to))
     }
+
+    /// [`Fix::path`] with `/` separators on every platform, as JSON output
+    /// gives paths.
+    #[must_use]
+    pub fn path_str(&self) -> String {
+        self.path.to_string_lossy().replace('\\', "/")
+    }
 }
 
 /// The word for `status` in a fix title: `open`, `implemented`, `deferred`.
@@ -205,6 +212,20 @@ mod tests {
         assert!(text.contains("- [x] **AUTH-001**"), "{text}");
         assert!(text.contains("- [ ] **AUTH-002**"), "{text}");
         assert!(text.contains("- [x] **AUTH-003**"), "{text}");
+    }
+
+    #[test]
+    fn fix_path_str_uses_forward_slashes() {
+        let fix = Fix {
+            check: CheckId::Coverage,
+            spec: SpecId::parse("AUTH-001").unwrap(),
+            path: PathBuf::from("docs\\intent\\a-specs.md"),
+            line: 3,
+            from: SpecStatus::Implemented,
+            to: SpecStatus::Open,
+        };
+
+        assert_eq!(fix.path_str(), "docs/intent/a-specs.md");
     }
 
     #[test]

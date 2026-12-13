@@ -81,7 +81,7 @@ pub async fn lid_fix(registry: &RepoRegistry, input: FixInput) -> Result<String,
             .map(|f| FixSummary {
                 check: f.check.to_string(),
                 spec: f.spec.to_string(),
-                path: f.path.to_string_lossy().replace('\\', "/"),
+                path: f.path_str(),
                 line: f.line,
                 from: fix::status_word(f.from),
                 to: fix::status_word(f.to),

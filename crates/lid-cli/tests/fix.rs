@@ -90,3 +90,34 @@ fn fix_only_touches_the_checks_it_is_given() {
     assert!(after.contains("- [ ] **AUTH-001**"), "{after}");
     assert!(after.contains("- [ ] **AUTH-002**"), "{after}");
 }
+
+fn fix_text(root: &Path, extra: &[&str]) -> String {
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .arg("--root")
+        .arg(root)
+        .arg("fix")
+        .args(extra)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn fix_text_output_lists_rows_and_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+
+    let out = fix_text(dir.path(), &[]);
+    assert_eq!(
+        out,
+        "docs/intent/auth/auth-specs.md:3  Mark AUTH-001 implemented  (spec-status-counts)\n\
+         docs/intent/auth/auth-specs.md:4  Mark AUTH-002 open  (coverage)\n\
+         2 fixes; run `lidc fix --apply` to write them\n"
+    );
+
+    let out = fix_text(dir.path(), &["--apply"]);
+    assert!(out.ends_with("applied 2 fixes\n"), "{out}");
+    assert_eq!(fix_text(dir.path(), &[]), "no fixes\n");
+}
