@@ -101,6 +101,17 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Fixed
 
+- lid-lsp refreshes diagnostics when any file lid-core reads citations from changes: a file of any extension under a
+  `tests`, `test` or `evals` directory, a test-named file, or a path an arrow doc declares under `### Tests` or
+  `### Code` (bracketed paths such as `app/[slug]/` included), not only Markdown, YAML, JSON and code files.
+- With `settings.base`, lid-lsp also reloads when the base revision moves in a linked worktree, a submodule or a
+  workspace below the repository's top, where git keeps `HEAD` and the refs outside the workspace.
+- An unreadable `settings.baseline` is reported on its own line of `index.yaml` when the key is quoted or has a
+  trailing comment, instead of on line 1.
+- The Navigator shows a warning, not a plain success banner, when a command's edit was written but the reload after it
+  failed.
+- Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
+  specs twice.
 - `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
   the wrong repository.
 - `install.sh` and `install.ps1` download and verify every requested binary before installing any, as documented,
