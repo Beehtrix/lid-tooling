@@ -595,6 +595,20 @@ fn no_summary_is_sent_without_the_opt_in() {
 }
 
 #[test]
+fn a_repo_that_fails_to_load_at_startup_shows_the_load_error() {
+    let (_dir, root) = repo_with_problems();
+    let index = root.join("docs/arrows/index.yaml");
+    fs::write(
+        &index,
+        ACYCLIC_INDEX.replacen("arrows:\n", "arrows: [a]\nunused:\n", 1),
+    )
+    .unwrap();
+    let s = Session::start(&root);
+    let diags = s.wait_publish(&index, "the startup load error", has("load"));
+    assert_eq!(codes(&diags), vec!["load"], "{diags:?}");
+}
+
+#[test]
 fn a_workspace_without_an_index_is_no_project() {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();

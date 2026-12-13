@@ -11,6 +11,7 @@
 //! arrow-maintenance workflow asks the user before auto-resolving.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::LidRepo;
 use crate::model::SpecId;
@@ -43,27 +44,30 @@ impl Check for ReverseOrphanCheck {
             if known.contains(&c.id) {
                 continue;
             }
-            findings.push(Finding {
-                related: Vec::new(),
-                check: CheckId::ReverseOrphan,
-                severity: Severity::Error,
-                category: Category::Orphans,
-                message: format!(
-                    "`{}` is cited here but is not defined in any spec file",
-                    c.id
-                ),
-                location: Some(Location {
-                    path: c.file.clone(),
-                    line: Some(c.line),
-                }),
-                spec: Some(c.id.clone()),
-                remediation: Some(format!(
-                    "either add `{}` to a spec file, delete the citation, or alias it to an existing spec",
-                    c.id
-                )),
-            });
+            findings.push(finding(&c.id, c.file.clone(), c.line));
         }
         findings
+    }
+}
+
+/// The finding for a citation of the undefined `id` on 1-based `line` of
+/// `path`.
+#[must_use]
+pub fn finding(id: &SpecId, path: PathBuf, line: usize) -> Finding {
+    Finding {
+        related: Vec::new(),
+        check: CheckId::ReverseOrphan,
+        severity: Severity::Error,
+        category: Category::Orphans,
+        message: format!("`{id}` is cited here but is not defined in any spec file"),
+        location: Some(Location {
+            path,
+            line: Some(line),
+        }),
+        spec: Some(id.clone()),
+        remediation: Some(format!(
+            "either add `{id}` to a spec file, delete the citation, or alias it to an existing spec"
+        )),
     }
 }
 

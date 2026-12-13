@@ -281,10 +281,11 @@ fn buffer_diagnostics(
     uri: &Url,
     text: &str,
 ) -> Vec<tower_lsp::lsp_types::Diagnostic> {
+    let path = canonical_path(uri).unwrap_or_else(|| PathBuf::from(uri.path()));
     if is_spec_buffer(uri) {
-        handlers::diagnostics::diagnostics_for_spec_buffer(repo, text)
+        handlers::diagnostics::diagnostics_for_spec_buffer(repo, &path, text)
     } else {
-        handlers::diagnostics::diagnostics_for_buffer(repo, Path::new(uri.path()), text)
+        handlers::diagnostics::diagnostics_for_buffer(repo, &path, text)
     }
 }
 
@@ -1810,5 +1811,51 @@ mod tests {
             "/p/docs/intent/auth/auth-specs.md"
         )));
         assert!(!is_arrow_doc_buffer(&url("/p/docs/arrows/index.yaml")));
+    }
+
+    static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static RELEASE_FIRST: AtomicBool = AtomicBool::new(false);
+
+    /// A load whose first call waits for `RELEASE_FIRST`; each call fails
+    /// with a load error on `/g<n>`, so the stored state names the load
+    /// that produced it.
+    fn held_up_load(_: &Path, _: &StdMutex<BaseCache>) -> Load {
+        let n = LOADS.fetch_add(1, Ordering::SeqCst) + 1;
+        if n == 1 {
+            while !RELEASE_FIRST.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let root = PathBuf::from(format!("/g{n}"));
+        Load::Failed {
+            map: WorkspaceMap::from([(root.join("index.yaml"), Vec::new())]),
+            root,
+            message: format!("g{n}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_reload_does_not_overwrite_a_newer_one() {
+        let (service, _socket) =
+            tower_lsp::LspService::new(|client| LidServer::with_loader(client, held_up_load));
+        let state = Arc::clone(&service.inner().state);
+        state.repo_root.set(PathBuf::from("/repo")).unwrap();
+
+        let first = state.reload_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let older = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move { state.reload_now(first).await }
+        });
+        while LOADS.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let second = state.reload_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        assert_eq!(state.reload_now(second).await, Reload::Applied);
+        RELEASE_FIRST.store(true, Ordering::SeqCst);
+
+        assert_eq!(older.await.unwrap(), Reload::Superseded);
+        assert_eq!(state.last_load_error.lock().await.as_deref(), Some("g2"));
+        let stored: Vec<PathBuf> = state.workspace_diags.read().await.keys().cloned().collect();
+        assert_eq!(stored, [PathBuf::from("/g2/index.yaml")]);
     }
 }

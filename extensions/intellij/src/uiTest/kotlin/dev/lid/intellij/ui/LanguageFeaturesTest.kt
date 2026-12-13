@@ -40,7 +40,7 @@ class LanguageFeaturesTest {
         highlights(rel).filter { it.severity == "ERROR" || it.severity == "WARNING" || it.severity == "WEAK WARNING" }
 
     /** A status-drift warning (open spec cited from code) on [line] of the spec file. */
-    private fun drift(line: Int) = lidProblems(specs).any { it.line == line && it.description.contains("is marked `[ ]`") }
+    private fun drift(line: Int) = lidProblems(specs).any { it.line == line && it.description.contains("is marked [ ] (open)") }
 
     // ── Status bar ────────────────────────────────────────────────────────
 

@@ -245,7 +245,9 @@ fn diagnostics_flag_undefined_entries_only() {
         vec![(
             range(6, 9, 17),
             "reverse-orphan".to_owned(),
-            "`AUTH-777` is cited here but is not defined in any spec file".to_owned()
+            "`AUTH-777` is cited here but is not defined in any spec file\nFix: either add \
+             `AUTH-777` to a spec file, delete the citation, or alias it to an existing spec"
+                .to_owned()
         )]
     );
 

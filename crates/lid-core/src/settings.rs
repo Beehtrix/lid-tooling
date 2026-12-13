@@ -48,6 +48,18 @@ fn inside_root(v: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+impl ProjectSettings {
+    /// Whether [`run_checks`] runs check `id` when no checks are requested.
+    #[must_use]
+    pub fn runs(&self, id: CheckId) -> bool {
+        self.enable.contains(&id)
+            || self
+                .checks
+                .as_ref()
+                .map_or(!id.is_opt_in(), |c| c.contains(&id))
+    }
+}
+
 /// Validate `raw`: the usable settings, and a problem for each entry left out.
 #[must_use]
 pub fn resolve(raw: &Settings) -> (ProjectSettings, Vec<IndexProblem>) {
@@ -149,12 +161,7 @@ impl LidRepo {
 /// it is not [opt-in](CheckId::is_opt_in).
 #[must_use]
 pub fn runs_by_default(repo: &LidRepo, id: CheckId) -> bool {
-    let settings = repo.settings();
-    settings.enable.contains(&id)
-        || settings
-            .checks
-            .as_ref()
-            .map_or(!id.is_opt_in(), |c| c.contains(&id))
+    repo.settings().runs(id)
 }
 
 /// Run `requested` checks, or the project's `settings.checks` when it is

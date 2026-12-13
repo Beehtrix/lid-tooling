@@ -17,6 +17,7 @@
 //! *test-coverage* requirement this check enforces.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::LidRepo;
 use crate::model::{CitationKind, SpecId, SpecStatus};
@@ -47,29 +48,32 @@ impl Check for CoverageCheck {
                 if tested.contains(&line.id) {
                     continue;
                 }
-                findings.push(Finding {
-                    related: Vec::new(),
-                    check: CheckId::Coverage,
-                    severity: Severity::Warning,
-                    category: Category::Coverage,
-                    message: format!(
-                        "spec `{}` is marked [x] (implemented) but no test file cites it",
-                        line.id,
-                    ),
-                    location: Some(Location {
-                        path: spec_file.path.clone(),
-                        line: Some(line.line),
-                    }),
-                    spec: Some(line.id.clone()),
-                    remediation: Some(format!(
-                        "cite `{id}` from a test that exercises this requirement: `@spec {id}` \
-                         in a comment, or `spec_ids` in an eval JSON file",
-                        id = line.id
-                    )),
-                });
+                findings.push(finding(&line.id, spec_file.path.clone(), line.line));
             }
         }
         findings
+    }
+}
+
+/// The finding for the implemented spec `id`, defined on 1-based `line` of
+/// `path`, that no test cites.
+#[must_use]
+pub fn finding(id: &SpecId, path: PathBuf, line: usize) -> Finding {
+    Finding {
+        related: Vec::new(),
+        check: CheckId::Coverage,
+        severity: Severity::Warning,
+        category: Category::Coverage,
+        message: format!("spec `{id}` is marked [x] (implemented) but no test file cites it"),
+        location: Some(Location {
+            path,
+            line: Some(line),
+        }),
+        spec: Some(id.clone()),
+        remediation: Some(format!(
+            "cite `{id}` from a test that exercises this requirement: `@spec {id}` \
+             in a comment, or `spec_ids` in an eval JSON file"
+        )),
     }
 }
 

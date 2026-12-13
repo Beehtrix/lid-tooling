@@ -21,6 +21,7 @@
 //! spec really implemented, or is the citation stale?).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use crate::LidRepo;
 use crate::model::{SpecCitation, SpecId, SpecStatus};
@@ -48,48 +49,36 @@ impl Check for SpecStatusCountsCheck {
                 let Some(_first_citation) = cited.get(&line.id) else {
                     continue;
                 };
-                match line.status {
-                    SpecStatus::Open => {
-                        findings.push(drift_finding(
-                            spec_file.path.clone(),
-                            line.line,
-                            line.id.clone(),
-                            format!(
-                                "spec `{}` is marked [ ] (open) but is cited from code or tests — looks implemented",
-                                line.id
-                            ),
-                            "flip the marker to `[x]` if the work is done, or remove the stale citation".to_owned(),
-                        ));
-                    }
-                    SpecStatus::Deferred => {
-                        findings.push(drift_finding(
-                            spec_file.path.clone(),
-                            line.line,
-                            line.id.clone(),
-                            format!(
-                                "spec `{}` is marked [D] (deferred) but is cited from code or tests",
-                                line.id
-                            ),
-                            "if the spec is actually implemented, flip the marker to `[x]`; otherwise remove the citation"
-                                .to_owned(),
-                        ));
-                    }
-                    SpecStatus::Implemented => {}
-                }
+                findings.extend(finding(
+                    &line.id,
+                    line.status,
+                    spec_file.path.clone(),
+                    line.line,
+                ));
             }
         }
         findings
     }
 }
 
-fn drift_finding(
-    path: std::path::PathBuf,
-    line: usize,
-    spec: SpecId,
-    message: String,
-    remediation: String,
-) -> Finding {
-    Finding {
+/// The finding for spec `id`, defined on 1-based `line` of `path` with
+/// `status` and cited from code or tests: `None` for an implemented spec.
+#[must_use]
+pub fn finding(id: &SpecId, status: SpecStatus, path: PathBuf, line: usize) -> Option<Finding> {
+    let (message, remediation) = match status {
+        SpecStatus::Open => (
+            format!(
+                "spec `{id}` is marked [ ] (open) but is cited from code or tests — looks implemented"
+            ),
+            "flip the marker to `[x]` if the work is done, or remove the stale citation",
+        ),
+        SpecStatus::Deferred => (
+            format!("spec `{id}` is marked [D] (deferred) but is cited from code or tests"),
+            "if the spec is actually implemented, flip the marker to `[x]`; otherwise remove the citation",
+        ),
+        SpecStatus::Implemented => return None,
+    };
+    Some(Finding {
         related: Vec::new(),
         check: CheckId::SpecStatusCounts,
         severity: Severity::Warning,
@@ -99,9 +88,9 @@ fn drift_finding(
             path,
             line: Some(line),
         }),
-        spec: Some(spec),
-        remediation: Some(remediation),
-    }
+        spec: Some(id.clone()),
+        remediation: Some(remediation.to_owned()),
+    })
 }
 
 #[cfg(test)]

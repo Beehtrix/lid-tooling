@@ -580,6 +580,28 @@ mod tests {
     }
 
     #[test]
+    fn coverage_on_a_spec_mentioned_only_in_docs_still_offers_the_open_fix() {
+        let (_d, mut repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
+        repo.citations.push(lid_core::model::SpecCitation {
+            id: SpecId::parse("AUTH-001").unwrap(),
+            file: repo.root.join("docs/notes.md"),
+            line: 1,
+            kind: lid_core::model::CitationKind::Other,
+        });
+        let spec_uri = uri(&repo.root.join(AUTH));
+        let out = code_actions(
+            &repo,
+            &DocStore::new(),
+            &spec_uri,
+            AUTH_SPECS,
+            &[diag("coverage", 2, 8, 16)],
+        );
+        let got = actions(&out);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, "Mark AUTH-001 open");
+    }
+
+    #[test]
     fn stale_or_foreign_diagnostics_yield_nothing() {
         let (_d, repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
         let spec_uri = uri(&repo.root.join(AUTH));

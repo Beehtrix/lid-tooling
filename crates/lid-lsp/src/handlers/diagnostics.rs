@@ -11,27 +11,70 @@
 //!   mismatches (`[ ]`/`[D]` spec that already has citations).
 //!
 //! Each mirrors a `lid-core` check (`reverse-orphan`, `coverage`,
-//! `spec-status-counts`) with the same code, severity and message, but
-//! reads the unsaved buffer. For an open file they stand in for those
-//! checks' workspace findings (see `workspace_diagnostics`).
+//! `spec-status-counts`): it builds that check's finding, so code, severity
+//! and message (with its `Fix:`) are the same, but reads the unsaved
+//! buffer. Like `lidc check` it reports only the checks the project's
+//! settings run, and none its baseline records. For an open file they
+//! stand in for those checks' workspace findings (see
+//! `workspace_diagnostics`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::position::byte_range_to_lsp_range;
-use lid_core::checks::CheckId;
+use super::workspace_diagnostics::finding_to_diagnostic;
+use lid_core::checks::{Finding, coverage, reverse_orphan, spec_status_counts};
 use lid_core::model::{CitationKind, SpecStatus};
 use lid_core::parse::markdown::spec_line_matches;
-use lid_core::parse::source::find_citations_in_text;
+use lid_core::parse::source::{PathClassifier, find_citations_in_text};
 use lid_core::{LidRepo, SpecId};
-use tower_lsp::lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
+use tower_lsp::lsp_types::{Diagnostic, Range};
 
-/// Compute diagnostics for `text` against the repository's known spec IDs.
+/// `findings` as diagnostics over their ranges, less those of checks the
+/// project's settings do not run and those its baseline records.
+fn to_diagnostics(repo: &LidRepo, findings: Vec<(Finding, Range)>) -> Vec<Diagnostic> {
+    let settings = repo.settings();
+    let mut findings: Vec<(Finding, Range)> = findings
+        .into_iter()
+        .filter(|(f, _)| settings.runs(f.check))
+        .collect();
+    if let Some(path) = settings.baseline {
+        let all: Vec<Finding> = findings.iter().map(|(f, _)| f.clone()).collect();
+        match lid_core::settings::split_by_baseline(repo, all, &path) {
+            // `new` keeps the order of `findings`, so it pairs back up with
+            // the ranges in one pass.
+            Ok(split) => {
+                let mut new = split.new.into_iter().peekable();
+                findings.retain(|(f, _)| new.next_if_eq(f).is_some());
+            }
+            // As on load: a baseline that cannot be read hides nothing.
+            Err(e) => tracing::debug!(error = %e, "settings.baseline not applied"),
+        }
+    }
+    findings
+        .into_iter()
+        .map(|(f, range)| Diagnostic {
+            range,
+            ..finding_to_diagnostic(&f)
+        })
+        .collect()
+}
+
+/// Compute diagnostics for the buffer `text` of the file at `path` against
+/// the repository's known spec IDs.
 ///
-/// Empty result when the buffer has no citations or every
-/// cited ID is defined.
+/// Empty result when the buffer has no citations, every cited ID is
+/// defined, or the file is not code or a test (a `@spec` mention in
+/// documentation is an example, as `lid-core` treats it).
 #[must_use]
 pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Diagnostic> {
+    let rel = path.strip_prefix(&repo.root).unwrap_or(path);
+    if !PathClassifier::from_arrow_docs(&repo.arrow_docs)
+        .classify(rel)
+        .is_source_reference()
+    {
+        return Vec::new();
+    }
     let known: BTreeSet<&SpecId> = repo
         .specs
         .iter()
@@ -48,24 +91,16 @@ pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Di
             continue;
         };
         let line_num = u32::try_from(c.line).unwrap_or(u32::MAX);
-        out.push(Diagnostic {
-            range: byte_range_to_lsp_range(line_num, line, &c.byte_range),
-            severity: Some(DiagnosticSeverity::ERROR),
-            code: Some(NumberOrString::String(
-                CheckId::ReverseOrphan.as_str().into(),
-            )),
-            source: Some(env!("CARGO_PKG_NAME").to_owned()),
-            message: format!(
-                "`{}` is cited here but is not defined in any spec file",
-                c.id
-            ),
-            ..Diagnostic::default()
-        });
+        out.push((
+            reverse_orphan::finding(&c.id, path.to_path_buf(), c.line + 1),
+            byte_range_to_lsp_range(line_num, line, &c.byte_range),
+        ));
     }
-    out
+    to_diagnostics(repo, out)
 }
 
-/// Compute diagnostics for a spec file (`*-specs.md`) buffer.
+/// Compute diagnostics for the buffer `text` of the spec file (`*-specs.md`)
+/// at `path`.
 ///
 /// Scans for spec lines (`- [x] **ID**: …`) and flags two mismatches, as
 /// `lid-core`'s checks do:
@@ -79,7 +114,7 @@ pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Di
 /// so the squiggly appears precisely under the identifier, matching the
 /// position that hover and go-to-references already highlight.
 #[must_use]
-pub fn diagnostics_for_spec_buffer(repo: &LidRepo, text: &str) -> Vec<Diagnostic> {
+pub fn diagnostics_for_spec_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
 
@@ -89,58 +124,29 @@ pub fn diagnostics_for_spec_buffer(repo: &LidRepo, text: &str) -> Vec<Diagnostic
             continue;
         };
 
-        let citation_count = repo
+        let cited = repo
             .citations
             .iter()
-            .filter(|c| c.id == m.id && c.kind.is_source_reference())
-            .count();
+            .any(|c| c.id == m.id && c.kind.is_source_reference());
         let tested = repo
             .citations
             .iter()
             .any(|c| c.id == m.id && c.kind == CitationKind::Test);
-        let range = byte_range_to_lsp_range(line_num, line, &m.id_byte_range);
-
-        match m.status {
+        let finding = match m.status {
             SpecStatus::Implemented if !tested => {
-                out.push(Diagnostic {
-                    range,
-                    severity: Some(DiagnosticSeverity::WARNING),
-                    code: Some(NumberOrString::String(CheckId::Coverage.as_str().into())),
-                    source: Some(env!("CARGO_PKG_NAME").to_owned()),
-                    message: format!(
-                        "spec `{}` is marked [x] (implemented) but no test file cites it",
-                        m.id
-                    ),
-                    ..Diagnostic::default()
-                });
+                Some(coverage::finding(&m.id, path.to_path_buf(), line_idx + 1))
             }
-            SpecStatus::Open | SpecStatus::Deferred if citation_count > 0 => {
-                let marker = if m.status == SpecStatus::Open {
-                    "[ ]"
-                } else {
-                    "[D]"
-                };
-                out.push(Diagnostic {
-                    range,
-                    severity: Some(DiagnosticSeverity::WARNING),
-                    code: Some(NumberOrString::String(
-                        CheckId::SpecStatusCounts.as_str().into(),
-                    )),
-                    source: Some(env!("CARGO_PKG_NAME").to_owned()),
-                    message: format!(
-                        "`{}` is marked `{marker}` but has {citation_count} \
-                         citation{} in code or tests — mark it `[x]` or remove the citations",
-                        m.id,
-                        if citation_count == 1 { "" } else { "s" },
-                    ),
-                    ..Diagnostic::default()
-                });
+            SpecStatus::Open | SpecStatus::Deferred if cited => {
+                spec_status_counts::finding(&m.id, m.status, path.to_path_buf(), line_idx + 1)
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(f) = finding {
+            out.push((f, byte_range_to_lsp_range(line_num, line, &m.id_byte_range)));
         }
     }
 
-    out
+    to_diagnostics(repo, out)
 }
 
 #[cfg(test)]
@@ -151,6 +157,7 @@ mod tests {
 
     use lid_core::model::{CitationKind, SpecCitation, SpecFile, SpecLine, SpecStatus};
     use lid_core::{ArrowIndex, Unmapped};
+    use tower_lsp::lsp_types::{DiagnosticSeverity, NumberOrString};
 
     use super::*;
 
@@ -277,7 +284,19 @@ mod tests {
         assert!(diags[0].message.contains("UNKNOWN-002"));
     }
 
+    #[test]
+    fn a_prose_mention_in_a_doc_buffer_is_not_a_reverse_orphan() {
+        let repo = repo_with_spec("AUTH-001");
+        let path = Path::new("/repo/docs/intent/auth/auth-lld.md");
+        let diags = diagnostics_for_buffer(&repo, path, "e.g. `@spec FOO-999` in prose\n");
+        assert!(diags.is_empty(), "got {diags:?}");
+    }
+
     // ── diagnostics_for_spec_buffer ──────────────────────────────────────────
+
+    fn spec_path() -> &'static Path {
+        Path::new("/repo/docs/intent/auth/auth-specs.md")
+    }
 
     fn repo_with_spec_and_citations(
         id: &str,
@@ -334,7 +353,7 @@ mod tests {
             &["tests/auth_test.rs"],
         );
         let text = "- [x] **AUTH-001**: When the user logs in\n";
-        let found = diagnostics_for_spec_buffer(&repo, text);
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -342,7 +361,7 @@ mod tests {
     fn implemented_spec_without_citation_yields_warning() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
         let text = "- [x] **AUTH-001**: When the user logs in\n";
-        let diags = diagnostics_for_spec_buffer(&repo, text);
+        let diags = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert_eq!(diags.len(), 1);
         let d = &diags[0];
         assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
@@ -355,7 +374,7 @@ mod tests {
     fn coverage_diagnostic_range_covers_bare_id() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
         let text = "- [x] **AUTH-001**: text\n";
-        let diags = diagnostics_for_spec_buffer(&repo, text);
+        let diags = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         let r = diags[0].range;
         // "AUTH-001" starts at byte 8 in `- [x] **AUTH-001**: …` (after `**`)
         assert_eq!(r.start.line, 0);
@@ -368,7 +387,7 @@ mod tests {
         let repo =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Open, &["tests/auth_test.rs"]);
         let text = "- [ ] **AUTH-001**: When the user logs in\n";
-        let diags = diagnostics_for_spec_buffer(&repo, text);
+        let diags = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert_eq!(diags.len(), 1);
         let d = &diags[0];
         assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
@@ -385,7 +404,7 @@ mod tests {
         let repo =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Deferred, &["tests/auth_test.rs"]);
         let text = "- [D] **AUTH-001**: When the user logs in\n";
-        let diags = diagnostics_for_spec_buffer(&repo, text);
+        let diags = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Some(DiagnosticSeverity::WARNING));
         assert!(diags[0].message.contains("[D]"));
@@ -396,13 +415,14 @@ mod tests {
         let mut open =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Open, &["docs/notes.md"]);
         open.citations[0].kind = CitationKind::Other;
-        let found = diagnostics_for_spec_buffer(&open, "- [ ] **AUTH-001**: x\n");
+        let found = diagnostics_for_spec_buffer(&open, spec_path(), "- [ ] **AUTH-001**: x\n");
         assert_eq!(found.len(), 0, "{found:?}");
 
         let mut implemented =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &["docs/notes.md"]);
         implemented.citations[0].kind = CitationKind::Other;
-        let found = diagnostics_for_spec_buffer(&implemented, "- [x] **AUTH-001**: x\n");
+        let found =
+            diagnostics_for_spec_buffer(&implemented, spec_path(), "- [x] **AUTH-001**: x\n");
         assert_eq!(found.len(), 1);
         assert_eq!(
             found[0].code,
@@ -415,7 +435,7 @@ mod tests {
         let mut repo =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &["src/auth.rs"]);
         repo.citations[0].kind = CitationKind::Code;
-        let found = diagnostics_for_spec_buffer(&repo, "- [x] **AUTH-001**: x\n");
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), "- [x] **AUTH-001**: x\n");
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             found[0].code,
@@ -423,28 +443,90 @@ mod tests {
         );
     }
 
+    /// The buffer diagnostic and the workspace one for the same finding
+    /// agree on code, severity and message, so opening a file changes only
+    /// the range.
+    fn assert_same(buffer: &[Diagnostic], core: &[lid_core::checks::Finding]) {
+        use super::super::workspace_diagnostics::finding_to_diagnostic;
+        assert_eq!(buffer.len(), 1, "{buffer:?}");
+        assert_eq!(core.len(), 1, "{core:?}");
+        let workspace = finding_to_diagnostic(&core[0]);
+        assert_eq!(
+            (&buffer[0].code, buffer[0].severity, &buffer[0].message),
+            (&workspace.code, workspace.severity, &workspace.message)
+        );
+    }
+
     #[test]
     fn buffer_findings_match_the_core_checks() {
-        use lid_core::checks::{Check, CoverageCheck, SpecStatusCountsCheck};
+        use lid_core::checks::{Check, CoverageCheck, ReverseOrphanCheck, SpecStatusCountsCheck};
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
-        let core = CoverageCheck.run(&repo);
-        let buf = diagnostics_for_spec_buffer(&repo, "- [x] **AUTH-001**: x\n");
-        assert_eq!(buf[0].message, core[0].message);
-
-        let repo =
-            repo_with_spec_and_citations("AUTH-001", SpecStatus::Open, &["tests/auth_test.rs"]);
-        assert_eq!(SpecStatusCountsCheck.run(&repo).len(), 1);
-        assert_eq!(
-            diagnostics_for_spec_buffer(&repo, "- [ ] **AUTH-001**: x\n").len(),
-            1
+        assert_same(
+            &diagnostics_for_spec_buffer(&repo, spec_path(), "- [x] **AUTH-001**: x\n"),
+            &CoverageCheck.run(&repo),
         );
+
+        for (status, line) in [
+            (SpecStatus::Open, "- [ ] **AUTH-001**: x\n"),
+            (SpecStatus::Deferred, "- [D] **AUTH-001**: x\n"),
+        ] {
+            let repo = repo_with_spec_and_citations("AUTH-001", status, &["tests/auth_test.rs"]);
+            assert_same(
+                &diagnostics_for_spec_buffer(&repo, spec_path(), line),
+                &SpecStatusCountsCheck.run(&repo),
+            );
+        }
+
+        let mut repo = repo_with_spec("AUTH-001");
+        let src = Path::new("/repo/src/x.rs");
+        repo.citations.push(SpecCitation {
+            id: SpecId::parse("UNKNOWN-1").unwrap(),
+            file: src.to_path_buf(),
+            line: 1,
+            kind: CitationKind::Code,
+        });
+        assert_same(
+            &diagnostics_for_buffer(&repo, src, "// @spec UNKNOWN-1\n"),
+            &ReverseOrphanCheck.run(&repo),
+        );
+    }
+
+    #[test]
+    fn checks_the_settings_leave_out_are_not_reported_from_the_buffer() {
+        let mut repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
+        repo.index.settings.checks = vec!["dag".into()];
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), "- [x] **AUTH-001**: x\n");
+        assert!(found.is_empty(), "{found:?}");
+        let found =
+            diagnostics_for_buffer(&repo, Path::new("/repo/src/x.rs"), "// @spec UNKNOWN-1\n");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn baselined_findings_are_not_reported_from_the_buffer() {
+        use lid_core::baseline::Baseline;
+        use lid_core::checks::{Check, CoverageCheck};
+        let dir = tempfile::tempdir().unwrap();
+        let mut repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
+        repo.root = dir.path().to_path_buf();
+        let spec = repo.root.join("docs/intent/auth/auth-specs.md");
+        repo.specs[0].path.clone_from(&spec);
+        let baseline = Baseline::from_findings(&CoverageCheck.run(&repo), &repo.root);
+        std::fs::write(
+            repo.root.join("lid-baseline.json"),
+            baseline.to_json().unwrap(),
+        )
+        .unwrap();
+        repo.index.settings.baseline = Some("lid-baseline.json".into());
+        let found = diagnostics_for_spec_buffer(&repo, &spec, "- [x] **AUTH-001**: x\n");
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
     fn open_spec_without_citation_yields_no_diagnostic() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Open, &[]);
         let text = "- [ ] **AUTH-001**: When the user logs in\n";
-        let found = diagnostics_for_spec_buffer(&repo, text);
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -452,7 +534,7 @@ mod tests {
     fn non_spec_lines_are_ignored() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
         let text = "# EARS Specs: auth\n\n## Section\n\nsome prose\n";
-        let found = diagnostics_for_spec_buffer(&repo, text);
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -460,7 +542,7 @@ mod tests {
     fn fenced_and_commented_examples_yield_no_diagnostic() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
         let text = "```\n- [x] **AUTH-001**: example\n```\n<!-- - [x] **AUTH-001**: old -->\n";
-        let found = diagnostics_for_spec_buffer(&repo, text);
+        let found = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -468,7 +550,7 @@ mod tests {
     fn spec_diagnostic_correct_line_number() {
         let repo = repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &[]);
         let text = "# Auth specs\n\n- [x] **AUTH-001**: text\n";
-        let diags = diagnostics_for_spec_buffer(&repo, text);
+        let diags = diagnostics_for_spec_buffer(&repo, spec_path(), text);
         assert_eq!(diags[0].range.start.line, 2);
     }
 
@@ -494,7 +576,8 @@ mod tests {
     #[test]
     fn spec_buffer_range_with_non_ascii_text_after_the_id() {
         let repo = repo_with_spec("AUTH-001");
-        let diags = diagnostics_for_spec_buffer(&repo, "- [x] **AUTH-001**: café — text\n");
+        let diags =
+            diagnostics_for_spec_buffer(&repo, spec_path(), "- [x] **AUTH-001**: café — text\n");
         let r = diags[0].range;
         assert_eq!((r.start.character, r.end.character), (8, 16));
     }
