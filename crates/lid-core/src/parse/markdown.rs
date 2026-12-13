@@ -883,7 +883,8 @@ fn table_references(content: &str) -> Vec<ArrowRefSpan> {
                         .split(|c: char| !c.is_ascii_alphanumeric())
                         .rfind(|w| !w.is_empty())
                         .is_some_and(|w| w.eq_ignore_ascii_case("pending"));
-                    if !looks_like_path(path) || pending {
+                    // A span with a space is prose in code (`GET /health`), not a path.
+                    if !looks_like_path(path) || path.contains(char::is_whitespace) || pending {
                         continue;
                     }
                     let Some(at) = content[span.clone()].find(path) else {
@@ -2138,6 +2139,13 @@ prefix: CORE
             ]
         );
         assert_eq!(d.references.code, ["`src/pending/x.rs`"]);
+    }
+
+    #[test]
+    fn a_table_row_skips_code_spans_with_spaces() {
+        let content = "## References\n\n| Artifact | Location |\n|---|---|\n| Code | `src/server.rs` serves `GET /health` |\n";
+        let d = parse_arrow_doc(content, Path::new("docs/arrows/a.md"));
+        assert_eq!(d.references.code, ["`src/server.rs`"]);
     }
 
     #[test]

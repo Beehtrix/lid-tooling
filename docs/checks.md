@@ -121,10 +121,10 @@ segments in it.
 
 ### `reference-coherence`
 
-Every path listed under an arrow doc's `## References` (`### HLD`, `### LLD`, `### EARS`, `### Tests`, `### Code`)
-must exist. For `path.md §Section`, only the path is checked.
+Every path listed under an arrow doc's `## References`, as `###` bullets (`### HLD`, `### LLD`, `### EARS`, `### Tests`,
+`### Code`) or as rows of a references table, must exist. For `path.md §Section`, only the path is checked.
 
-**Fix:** correct the path, or delete the bullet if the file is gone.
+**Fix:** correct the path, or remove its bullet or table entry if the file is gone.
 
 ### `implementing-artifacts`
 
@@ -135,7 +135,8 @@ A spec file can list the files that implement it under `**Implementing artifacts
 Every design doc (`*-design.md`) and spec file (`*-specs.md`) under `docs/intent/` must be listed under some arrow
 doc's `## References`. Otherwise nothing leads to it.
 
-**Fix:** add the file to its segment's arrow doc, under `### LLD` or `### EARS`.
+**Fix:** add the file to its segment's arrow doc, under `### LLD` or `### EARS`, or as an `LLD`/`EARS` row of its
+references table.
 
 #### Files that are not orphans
 

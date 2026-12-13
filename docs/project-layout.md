@@ -270,7 +270,7 @@ Password login and session management.
   `high-level` or `high level`; `LLD` or `design`; `EARS` or `spec…`; `test…` or `eval…`; `code`, `source` or `src`.
   A label naming two sections (`Design spec`), or none, adds nothing, and so does a row with no path (`(none yet)`).
   Every code-span path in the other columns is a reference, except one right after the word "pending", which names a
-  file not written yet. A path both listed and tabled is one reference. A table under an unrecognised `###` heading is
+  file not written yet, and a code span with a space in it (`GET /health`), which is not a path. A path both listed and tabled is one reference. A table under an unrecognised `###` heading is
   not read, as its bullets are not.
 
 ## Spec files
@@ -438,7 +438,7 @@ By convention:
 - Markdown and YAML (`.md`, `.yaml`, `.yml`) are never code, and not tests, wherever they are. The exception is YAML under an `evals` directory, which is a test: `evals/c1/case.yaml` citing `# @spec AUTH-001` covers `AUTH-001`.
 - Everything else is neither.
 
-When a project's layout does not match the conventions (`src/uiTest/`, `Foo.Tests/`, `scenarios/`, a shell smoke test), list the file or directory in an arrow doc's `## References` under `### Tests` or `### Code`:
+When a project's layout does not match the conventions (`src/uiTest/`, `Foo.Tests/`, `scenarios/`, a shell smoke test), list the file or directory in an arrow doc's `## References` under `### Tests` or `### Code`, or in a `Tests`/`Code` row of its references table:
 
 ```markdown
 ## References

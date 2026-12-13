@@ -288,6 +288,29 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_tabled_path_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |rel: &str, text: &str| {
+            let p = dir.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        w(
+            "docs/arrows/index.yaml",
+            "schema_version: 1\narrows:\n  http:\n    status: MAPPED\n    detail: http.md\n",
+        );
+        w(
+            "docs/arrows/http.md",
+            "# Arrow: http\n\n## References\n\n| Artifact | Location |\n|---|---|\n| LLD | `docs/llds/gone.md` |\n",
+        );
+        let repo = LidRepo::discover(dir.path()).unwrap();
+        let missing = crate::checks::references::ReferenceCoherenceCheck.run(&repo);
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        let hint = missing[0].remediation.as_deref().unwrap_or_default();
+        assert!(hint.contains("LLD entry under `## References`"), "{hint}");
+    }
+
+    #[test]
     fn lld_not_referenced_is_orphaned() {
         let repo = make_repo(
             &["lonely.md"],

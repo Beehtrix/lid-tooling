@@ -68,9 +68,9 @@ segments in it.\n\n\
             Self::ReferenceCoherence => (
                 "error",
                 "Every path under an arrow doc's `## References` exists",
-                "Every path listed under an arrow doc's `## References` (`### HLD`, `### LLD`, `### EARS`, `### Tests`, `### Code`) \
-must exist. For `path.md §Section`, only the path is checked.\n\n\
-**Fix:** correct the path, or delete the bullet if the file is gone.",
+                "Every path listed under an arrow doc's `## References`, as `###` bullets (`### HLD`, `### LLD`, `### EARS`, `### Tests`, \
+`### Code`) or as rows of a references table, must exist. For `path.md §Section`, only the path is checked.\n\n\
+**Fix:** correct the path, or remove its bullet or table entry if the file is gone.",
             ),
             Self::ImplementingArtifacts => (
                 "error",
@@ -128,7 +128,7 @@ the file.",
                 "Every design doc and spec file is referenced from an arrow doc",
                 "Every design doc (`*-design.md`) and spec file (`*-specs.md`) under `docs/intent/` must be listed under some arrow \
 doc's `## References`. Otherwise nothing leads to it.\n\n\
-**Fix:** add the file to its segment's arrow doc, under `### LLD` or `### EARS`.",
+**Fix:** add the file to its segment's arrow doc, under `### LLD` or `### EARS`, or as an `LLD`/`EARS` row of its references table.",
             ),
             Self::LldDecisions => (
                 "warning, info",
