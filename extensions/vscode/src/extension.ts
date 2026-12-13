@@ -20,6 +20,7 @@ import {
 
 import { CheckSummary, formatSummary, statusBarText } from './lib/check-summary';
 import { CODE_PATTERN } from './lib/code-extensions';
+import { ScaffoldFs, ScaffoldResult, writeScaffold } from './lib/init-scaffold';
 import { NavigatorPanel, NavigatorPanelSerializer } from './navigator';
 
 const COMMAND_INIT_PROJECT = 'lid.initProject';
@@ -168,39 +169,31 @@ async function cmdInitProject(context: vscode.ExtensionContext): Promise<void> {
     // Create the same scaffold as `lidc init`: index.yaml, an arrow doc whose
     // References point at the intent files, and the intent files themselves.
     const base = vscode.Uri.file(wsRoot);
-    const arrowsSegDir = vscode.Uri.joinPath(base, 'docs', 'arrows', seg);
-    const intentSegDir = vscode.Uri.joinPath(base, 'docs', 'intent', seg);
-    const intentPrefix = `docs/intent/${seg}/${seg}`;
-    const write = (uri: vscode.Uri, text: string) => vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const at = (rel: string) => vscode.Uri.joinPath(base, ...rel.split('/'));
+    const scaffoldFs: ScaffoldFs = {
+        exists: async (rel) => {
+            try {
+                await vscode.workspace.fs.stat(at(rel));
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        mkdir: async (rel) => vscode.workspace.fs.createDirectory(at(rel)),
+        write: async (rel, text) => vscode.workspace.fs.writeFile(at(rel), Buffer.from(text)),
+    };
 
+    let result: ScaffoldResult;
     try {
-        await vscode.workspace.fs.createDirectory(arrowsSegDir);
-        await vscode.workspace.fs.createDirectory(intentSegDir);
-
-        await write(
-            indexUri,
-            `schema_version: 2\narrows:\n  ${seg}:\n    status: UNMAPPED\n    detail: ${seg}/overview.md\n`,
-        );
-        await write(
-            vscode.Uri.joinPath(arrowsSegDir, 'overview.md'),
-            `# ${seg.replace(/-/g, ' ')}\n\n## Overview\n\n<!-- Describe the ${seg} segment here. -->\n\n` +
-                `## References\n\n### LLD\n- \`${intentPrefix}-design.md\`\n\n### EARS\n- \`${intentPrefix}-specs.md\`\n`,
-        );
-        await write(
-            vscode.Uri.joinPath(intentSegDir, `${seg}-specs.md`),
-            `---\nprefix: ${seg.toUpperCase()}\n---\n\n# ${seg} specs\n`,
-        );
-        await write(
-            vscode.Uri.joinPath(intentSegDir, `${seg}-design.md`),
-            `# ${seg} design\n\n## Overview\n\n<!-- Describe the design for ${seg} here. -->\n\n## Decisions & Alternatives\n\n| Decision | Chosen | Alternatives | Rationale |\n| --- | --- | --- | --- |\n`,
-        );
+        result = await writeScaffold(scaffoldFs, seg);
     } catch (err) {
         void vscode.window.showErrorMessage(`LID: failed to initialize project — ${formatError(err)}`);
         return;
     }
 
+    const kept = result.kept.length > 0 ? ` Kept existing: ${result.kept.join(', ')}.` : '';
     const action = await vscode.window.showInformationMessage(
-        `LID project initialized with segment '${seg}'.`,
+        `LID project initialized with segment '${seg}'.${kept}`,
         'Open Intent Navigator',
     );
     if (action === 'Open Intent Navigator') {
