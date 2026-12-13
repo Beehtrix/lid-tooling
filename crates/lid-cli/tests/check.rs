@@ -962,6 +962,57 @@ fn an_unreadable_baseline_is_an_error() {
     assert_eq!(code, Some(2));
 }
 
+/// A reverse orphan (`AUTH-404`) and a coverage finding (`AUTH-001` has no
+/// test citation).
+fn repo_with_two_checks_failing(root: &Path) {
+    make_minimal_repo(root, "");
+    fs::remove_file(root.join("tests/auth.test.ts")).unwrap();
+    fs::write(root.join("src.ts"), "// @spec AUTH-404\n").unwrap();
+}
+
+#[test]
+fn checks_left_out_by_only_are_not_reported_as_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    repo_with_two_checks_failing(root);
+    let baseline = root.join("lid-baseline.json");
+    let b = baseline.to_str().unwrap();
+    let (_, v) = check_with(root, &["--write-baseline", b]);
+    assert_eq!(v["baseline"]["findings"], 2, "{v}");
+
+    let (code, v) = check_with(root, &["--only", "reverse-orphan", "--baseline", b]);
+
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(
+        (&v["baseline"]["baselined"], &v["baseline"]["resolved"]),
+        (&serde_json::json!(1), &serde_json::json!(0)),
+        "{v}"
+    );
+}
+
+#[test]
+fn write_baseline_records_only_the_checks_only_selects() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    repo_with_two_checks_failing(root);
+    let baseline = root.join("lid-baseline.json");
+    let b = baseline.to_str().unwrap();
+
+    let (code, v) = check_with(root, &["--only", "reverse-orphan", "--write-baseline", b]);
+
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["baseline"]["findings"], 1, "{v}");
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&baseline).unwrap()).unwrap();
+    let checks: Vec<&str> = file["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["check"].as_str().unwrap())
+        .collect();
+    assert_eq!(checks, ["reverse-orphan"], "{file}");
+}
+
 fn have_git() -> bool {
     std::process::Command::new("git")
         .arg("--version")
@@ -1385,6 +1436,38 @@ fn settings_results_are_read_from_the_root_unless_overridden() {
     let message = v["error"]["message"].as_str().unwrap();
     assert!(message.contains("settings.results"), "{v}");
     assert!(message.contains("no file matches"), "{v}");
+}
+
+#[test]
+fn baselined_findings_of_settings_results_count_as_resolved_once_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    project_with_results(root);
+    add_settings(root, "settings:\n  results: [reports/**/*.xml]\n");
+    let baseline = root.join("lid-baseline.json");
+    let b = baseline.to_str().unwrap();
+    let (_, v) = check_with(root, &["--write-baseline", b]);
+    assert_eq!(v["baseline"]["findings"], 2, "{v}");
+    fs::write(
+        root.join("reports/unit/junit.xml"),
+        r#"<testsuite name="u">
+  <testcase name="a" file="tests/auth.test.ts"/>
+  <testcase name="b" file="tests/session.test.ts"/>
+  <testcase name="c" file="tests/expiry.test.ts"/>
+</testsuite>
+"#,
+    )
+    .unwrap();
+
+    // settings.results ran proven-coverage, so its two entries are resolved.
+    let (code, v) = check_with(root, &["--baseline", b]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["baseline"]["resolved"], 2, "{v}");
+
+    // With --no-results it did not run: nothing of it is resolved.
+    let (code, v) = check_with(root, &["--no-results", "--baseline", b]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["baseline"]["resolved"], 0, "{v}");
 }
 
 // @spec CLI-029, CLI-030

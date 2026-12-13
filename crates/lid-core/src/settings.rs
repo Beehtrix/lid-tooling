@@ -168,15 +168,46 @@ pub fn runs_by_default(repo: &LidRepo, id: CheckId) -> bool {
 /// `None`, or else every check that is not [opt-in](CheckId::is_opt_in).
 #[must_use]
 pub fn run_checks(repo: &LidRepo, requested: Option<&BTreeSet<CheckId>>) -> Vec<Finding> {
-    let runs = |id: CheckId| match requested {
-        Some(r) => r.contains(&id),
-        None => runs_by_default(repo, id),
-    };
+    let settings = repo.settings();
     all_checks()
         .iter()
-        .filter(|c| runs(c.id()))
+        .filter(|c| runs(&settings, requested, c.id()))
         .flat_map(|c| c.run(repo))
         .collect()
+}
+
+fn runs(settings: &ProjectSettings, requested: Option<&BTreeSet<CheckId>>, id: CheckId) -> bool {
+    match requested {
+        Some(r) => r.contains(&id),
+        None => settings.runs(id),
+    }
+}
+
+/// The checks whose findings a pass looked for: those [`run_checks`] runs
+/// for `requested`, plus lost-links when `with_base` and proven-coverage
+/// when `with_results`. Those two find something only from that input, so
+/// they count only when it was given.
+#[must_use]
+pub fn checks_that_ran(
+    repo: &LidRepo,
+    requested: Option<&BTreeSet<CheckId>>,
+    with_base: bool,
+    with_results: bool,
+) -> BTreeSet<CheckId> {
+    let settings = repo.settings();
+    let mut ran: BTreeSet<CheckId> = all_checks()
+        .iter()
+        .map(|c| c.id())
+        .filter(|&id| !matches!(id, CheckId::LostLinks | CheckId::ProvenCoverage))
+        .filter(|&id| runs(&settings, requested, id))
+        .collect();
+    if with_base {
+        ran.insert(CheckId::LostLinks);
+    }
+    if with_results {
+        ran.insert(CheckId::ProvenCoverage);
+    }
+    ran
 }
 
 /// Why `settings.results` or `settings.base` could not be applied.
@@ -291,8 +322,8 @@ pub enum ApplyBaselineError {
     },
 }
 
-/// Split `findings` by the baseline at `path` (relative paths are taken from
-/// the project root).
+/// Split `findings`, the output of [`run_checks`] for `None`, by the
+/// baseline at `path` (relative paths are taken from the project root).
 ///
 /// # Errors
 /// When the file cannot be read or is not a baseline.
@@ -310,7 +341,8 @@ pub fn split_by_baseline(
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(baseline.split(findings, &repo.root))
+    let ran = checks_that_ran(repo, None, false, false);
+    Ok(baseline.split(findings, &repo.root, &ran))
 }
 
 #[cfg(test)]

@@ -7,14 +7,14 @@
 //! message too, with line numbers removed. Each entry carries a count: two identical
 //! findings in one file need two entries' worth of count to be baselined.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::checks::Finding;
+use crate::checks::{CheckId, Finding};
 
 /// The only baseline format this version reads and writes.
 pub const BASELINE_VERSION: u32 = 1;
@@ -55,7 +55,8 @@ pub struct Split {
     pub new: Vec<Finding>,
     /// How many findings the baseline covered.
     pub baselined: usize,
-    /// How many recorded findings no longer occur: the baseline can shrink.
+    /// How many recorded findings of the checks that ran no longer occur:
+    /// the baseline can shrink.
     pub resolved: usize,
 }
 
@@ -193,9 +194,11 @@ impl Baseline {
         serde_json::to_string_pretty(self).map(|s| s + "\n")
     }
 
-    /// Split `findings` into those the baseline covers and the new ones.
+    /// Split `findings`, the output of the checks in `ran`, into those the
+    /// baseline covers and the new ones. Entries of checks outside `ran`
+    /// are not counted as resolved: they were not looked for.
     #[must_use]
-    pub fn split(&self, findings: Vec<Finding>, root: &Path) -> Split {
+    pub fn split(&self, findings: Vec<Finding>, root: &Path, ran: &BTreeSet<CheckId>) -> Split {
         let mut left: BTreeMap<Key, usize> = BTreeMap::new();
         for e in &self.findings {
             *left
@@ -218,10 +221,15 @@ impl Baseline {
                 _ => new.push(f),
             }
         }
+        let resolved = left
+            .iter()
+            .filter(|((check, ..), _)| check.parse().is_ok_and(|id| ran.contains(&id)))
+            .map(|(_, n)| n)
+            .sum();
         Split {
             new,
             baselined,
-            resolved: left.values().sum(),
+            resolved,
         }
     }
 }
@@ -232,7 +240,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::checks::{Category, CheckId, Location, Severity};
+    use crate::checks::{Category, Location, Severity};
     use crate::model::SpecId;
 
     fn finding(path: &str, line: usize, message: &str) -> Finding {
@@ -253,6 +261,10 @@ mod tests {
 
     fn root() -> &'static Path {
         Path::new("/repo")
+    }
+
+    fn ran() -> BTreeSet<CheckId> {
+        BTreeSet::from([CheckId::ReverseOrphan])
     }
 
     #[test]
@@ -308,7 +320,7 @@ mod tests {
         let baseline = Baseline::from_findings(&before, root());
         let after = vec![finding("src/a.rs", 9, "`AUTH-009` is cited here (line 9)")];
 
-        let split = baseline.split(after, root());
+        let split = baseline.split(after, root(), &ran());
 
         assert_eq!(
             (split.new.len(), split.baselined, split.resolved),
@@ -320,14 +332,14 @@ mod tests {
     fn a_reworded_message_still_matches_when_the_finding_names_a_spec() {
         let baseline = Baseline::from_findings(&[finding("src/a.rs", 3, "old wording")], root());
 
-        let split = baseline.split(vec![finding("src/a.rs", 3, "new wording")], root());
+        let split = baseline.split(vec![finding("src/a.rs", 3, "new wording")], root(), &ran());
         assert_eq!((split.new.len(), split.baselined), (0, 1));
 
         let mut no_spec = finding("src/a.rs", 3, "old wording");
         no_spec.spec = None;
         let baseline = Baseline::from_findings(&[no_spec.clone()], root());
         no_spec.message = "new wording".into();
-        assert_eq!(baseline.split(vec![no_spec], root()).new.len(), 1);
+        assert_eq!(baseline.split(vec![no_spec], root(), &ran()).new.len(), 1);
     }
 
     #[test]
@@ -335,7 +347,11 @@ mod tests {
         let one = finding("src/a.rs", 3, "orphan");
         let baseline = Baseline::from_findings(std::slice::from_ref(&one), root());
 
-        let split = baseline.split(vec![one.clone(), finding("src/a.rs", 4, "orphan")], root());
+        let split = baseline.split(
+            vec![one.clone(), finding("src/a.rs", 4, "orphan")],
+            root(),
+            &ran(),
+        );
 
         assert_eq!((split.new.len(), split.baselined), (1, 1));
         assert_eq!(split.new[0].location.as_ref().unwrap().line, Some(4));
@@ -351,12 +367,23 @@ mod tests {
             root(),
         );
 
-        let split = baseline.split(vec![finding("src/b.rs", 1, "orphan")], root());
+        let split = baseline.split(vec![finding("src/b.rs", 1, "orphan")], root(), &ran());
 
         assert_eq!(
             (split.new.len(), split.baselined, split.resolved),
             (0, 1, 1)
         );
+    }
+
+    #[test]
+    fn entries_of_checks_that_did_not_run_are_not_resolved() {
+        let mut schema = finding("src/b.rs", 1, "bad schema");
+        schema.check = CheckId::Schema;
+        let baseline = Baseline::from_findings(&[finding("src/a.rs", 3, "orphan"), schema], root());
+
+        let split = baseline.split(vec![finding("src/a.rs", 3, "orphan")], root(), &ran());
+
+        assert_eq!((split.baselined, split.resolved), (1, 0));
     }
 
     #[test]

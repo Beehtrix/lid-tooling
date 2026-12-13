@@ -456,6 +456,10 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
     let mut findings = lid_core::settings::run_checks(&repo, only.as_ref());
     // settings.base and settings.results apply unless --only leaves their check out.
     let wants = |id: CheckId| only.as_ref().is_none_or(|o| o.contains(&id));
+    let with_base = args.base.is_some()
+        || (!args.no_base && wants(CheckId::LostLinks) && settings.base.is_some());
+    let with_results = !args.results.is_empty()
+        || (!args.no_results && wants(CheckId::ProvenCoverage) && !settings.results.is_empty());
     if let Some(rev) = &args.base {
         let lost = lid_core::lost_links::lost_links_since(&repo, rev)
             .with_context(|| format!("comparing with --base {rev}"))?;
@@ -481,10 +485,7 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         lid_core::edit::atomic_write(path, &text)
             .with_context(|| format!("writing baseline {}", path.display()))?;
         if as_json {
-            println!(
-                "{}",
-                serde_json::json!({"baseline": {"path": path, "findings": findings.len()}})
-            );
+            println!("{}", written_baseline_json(path, findings.len()));
         } else {
             println!(
                 "Wrote a baseline of {} findings to {}",
@@ -509,7 +510,9 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
             .with_context(|| format!("reading baseline {}", path.display()))?;
         let baseline = Baseline::parse(&text)
             .with_context(|| format!("reading baseline {}", path.display()))?;
-        let split = baseline.split(findings, &repo.root);
+        let ran =
+            lid_core::settings::checks_that_ran(&repo, only.as_ref(), with_base, with_results);
+        let split = baseline.split(findings, &repo.root, &ran);
         findings = split.new;
         summary = Some(json::BaselineSummary {
             path: shown.clone(),
@@ -832,6 +835,11 @@ fn cmd_decisions(root: Option<&Path>, as_json: bool, args: &DecisionsArgs) -> Re
     Ok(ExitCode::SUCCESS)
 }
 
+/// What `--json --write-baseline` prints.
+fn written_baseline_json(path: &Path, findings: usize) -> serde_json::Value {
+    serde_json::json!({"baseline": {"path": path.to_string_lossy(), "findings": findings}})
+}
+
 fn parse_only(values: &[String]) -> Result<Option<BTreeSet<CheckId>>> {
     if values.is_empty() {
         return Ok(None);
@@ -844,4 +852,21 @@ fn parse_only(values: &[String]) -> Result<Option<BTreeSet<CheckId>>> {
         set.insert(id);
     }
     Ok(Some(set))
+}
+
+// Its one test needs a non-UTF-8 path, which only Unix can build from bytes.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_non_utf8_baseline_path_is_printed_lossily() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"b\xff.json"));
+
+        let v = written_baseline_json(path, 2);
+
+        assert_eq!(v["baseline"]["path"], "b\u{fffd}.json");
+        assert_eq!(v["baseline"]["findings"], 2);
+    }
 }

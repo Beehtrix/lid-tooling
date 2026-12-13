@@ -87,7 +87,7 @@ struct BaselineOutput {
     path: String,
     /// Findings the baseline covered, left out of `findings`.
     baselined: usize,
-    /// Recorded findings that no longer occur.
+    /// Recorded findings of the checks that ran that no longer occur.
     resolved: usize,
 }
 
@@ -130,8 +130,14 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
     let result_files = result_files(registry, &input.project_root, &patterns).await?;
     let root_path = repo.root.clone();
     let root = repo.root.to_string_lossy().into_owned();
-    let mut findings = tokio::task::spawn_blocking(move || {
+    let (mut findings, ran) = tokio::task::spawn_blocking(move || {
         let requested = (!filter.is_empty()).then_some(filter);
+        let ran = lid_core::settings::checks_that_ran(
+            &repo,
+            requested.as_ref(),
+            base.is_some(),
+            !result_files.is_empty(),
+        );
         let mut findings = lid_core::settings::run_checks(&repo, requested.as_ref());
         if let Some(rev) = &base {
             let lost = lid_core::lost_links::lost_links_since(&repo, rev).map_err(|e| {
@@ -144,14 +150,14 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
                 .map_err(|e| McpToolError::InvalidInput(format!("results: {e}")))?;
             findings.extend(lid_core::proven::proven_coverage(&repo, &cases));
         }
-        Ok::<_, McpToolError>(findings)
+        Ok::<_, McpToolError>((findings, ran))
     })
     .await
     .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
     .map_err(ErrorData::from)?;
 
     let baseline = baseline.map(|(path, b)| {
-        let split = b.split(std::mem::take(&mut findings), &root_path);
+        let split = b.split(std::mem::take(&mut findings), &root_path, &ran);
         findings = split.new;
         BaselineOutput {
             path,
