@@ -2020,8 +2020,53 @@ mod tests {
                 .await
                 .unwrap();
             let changes = &edit["result"]["changes"];
-            assert!(changes[cited.as_str()].is_array(), "{edit}");
-            assert!(changes[specs.as_str()].is_array(), "{edit}");
+            for uri in [&cited, &specs] {
+                let edits = changes[uri.as_str()].as_array().unwrap();
+                assert_eq!(edits.len(), 1, "{edit}");
+                assert_eq!(edits[0]["newText"], "AUTH-007", "{edit}");
+            }
+
+            let mut params = json!({"textDocument": {"uri": specs},
+                "position": {"line": 2, "character": 10}});
+            params["newName"] = json!("not an id");
+            let bad = h
+                .call(
+                    Request::build("textDocument/rename")
+                        .id(4)
+                        .params(params)
+                        .finish(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(bad["error"]["code"], -32602, "{bad}");
+            let message = bad["error"]["message"].as_str().unwrap();
+            assert!(message.contains("not an id"), "{bad}");
+        }
+
+        /// The handlers' file reads must not run on the async worker.
+        #[tokio::test(flavor = "current_thread")]
+        async fn blocking_runs_off_the_runtime_thread() {
+            let (service, _socket) = LspService::new(LidServer::new);
+            let here = std::thread::current().id();
+            let there = service
+                .inner()
+                .blocking(|_| std::thread::current().id())
+                .await
+                .unwrap();
+            assert_ne!(there, here);
+        }
+
+        #[tokio::test]
+        async fn a_panicking_blocking_task_is_an_internal_error() {
+            let (service, _socket) = LspService::new(LidServer::new);
+            #[allow(clippy::panic)]
+            let err = service
+                .inner()
+                .blocking::<()>(|_| panic!("a defect in a handler"))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, tower_lsp::jsonrpc::ErrorCode::InternalError);
+            assert!(err.message.contains("request task failed"), "{err:?}");
         }
     }
 
