@@ -798,6 +798,10 @@ fn cli_explain_every_check() {
         let v: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(v["id"], id.as_str());
         assert!(v["details"].as_str().unwrap().len() > 40, "{v}");
+        let e = id.explain();
+        assert_eq!(v["severity"], e.severity, "{id}");
+        assert_eq!(v["summary"], e.summary, "{id}");
+        assert_eq!(v["details"], e.details, "{id}");
     }
     let out = cli::run(&["--json", "explain", "reverse_orphan"]);
     assert_eq!(out.status.code(), Some(2));
@@ -910,9 +914,17 @@ fn mcp_serves_check_explanations_as_resources() {
         .collect();
     assert_eq!(uris.len(), lid_core::CheckId::ALL.len(), "{list}");
     assert!(uris.contains(&"lid://checks/dag"), "{uris:?}");
-    let read = m.request("resources/read", &json!({"uri": "lid://checks/dag"}));
-    let text = read["contents"][0]["text"].as_str().unwrap();
-    assert!(text.contains("cycle"), "{text}");
+    for id in lid_core::CheckId::ALL {
+        let uri = format!("lid://checks/{id}");
+        let read = m.request("resources/read", &json!({ "uri": uri }));
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        let e = id.explain();
+        let want = format!(
+            "# `{id}`\n\n**Severity:** {}\n\n{}\n\n{}\n",
+            e.severity, e.summary, e.details
+        );
+        assert_eq!(text, want, "{uri}");
+    }
     let missing = m.request("resources/read", &json!({"uri": "lid://checks/nope"}));
     assert!(missing.get("error").is_some(), "{missing}");
 }
