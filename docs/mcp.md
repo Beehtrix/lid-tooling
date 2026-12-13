@@ -149,7 +149,7 @@ For example, adding `gateway` with `parent: payment` (where `payment` is itself 
 
 ## Resources
 
-Each check's explanation (what it guards, its severity and how to fix its findings) is a resource, `lid://checks/<id>` (for example `lid://checks/reverse-orphan`), listed by `resources/list`. It is the text `lidc explain <id>` prints.
+Each check's explanation (what it guards, its severity and how to fix its findings) is a resource, `lid://checks/<id>` (for example `lid://checks/reverse-orphan`), listed by `resources/list`. It carries the same summary and details `lidc explain <id>` prints, as Markdown.
 
 ## Example agent workflow
 

@@ -343,7 +343,7 @@ Lists every citation of the given spec IDs: `@spec` comments and JSON `spec_ids`
 lidc explain [<check>]
 ```
 
-With no argument, lists every check with its severity and a one-line summary. With a check ID, prints what the check guards and how to fix its findings: the text of its section on the [Checks](checks.md) page. `--json` prints `[{id, severity, summary}]` or `{id, severity, summary, details}`. An unknown check is an error, and the message lists the valid IDs. It needs no LID project. The same text is served by `lid-mcp` as the resources `lid://checks/<id>`.
+With no argument, lists every check with its severity and a one-line summary. With a check ID, prints what the check guards and how to fix its findings: the text of its section on the [Checks](checks.md) page. `--json` prints `[{id, severity, summary}]` or `{id, severity, summary, details}`. An unknown check is an error, and the message lists the valid IDs. It needs no LID project. The same explanation is served by `lid-mcp` as the resources `lid://checks/<id>`.
 
 ## lidc impact
 

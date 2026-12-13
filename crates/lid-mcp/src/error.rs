@@ -74,9 +74,11 @@ impl From<EditError> for McpToolError {
 impl From<QueryError> for McpToolError {
     fn from(e: QueryError) -> Self {
         match e {
-            QueryError::UnknownSegment(s) | QueryError::NoSpecsFile(s) => Self::SegmentNotFound(s),
+            QueryError::UnknownSegment(s) => Self::SegmentNotFound(s),
             QueryError::UnknownSpec(s) => Self::SpecNotFound(s),
-            e @ QueryError::NoPrefix(_) => Self::InvalidInput(e.to_string()),
+            e @ (QueryError::NoSpecsFile(_) | QueryError::NoPrefix(_)) => {
+                Self::InvalidInput(e.to_string())
+            }
         }
     }
 }

@@ -918,3 +918,77 @@ async fn check_applies_settings_results_and_baseline_unless_the_call_says_otherw
         "{v}"
     );
 }
+
+fn error_text(r: &CallToolResult) -> String {
+    assert_eq!(r.is_error, Some(true), "expected a failure: {r:?}");
+    r.content
+        .first()
+        .and_then(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn next_spec_id_names_a_segment_without_a_specs_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    write(
+        dir.path(),
+        "docs/arrows/index.yaml",
+        "schema_version: 2\narrows:\n  auth:\n    status: OK\n    detail: auth/overview.md\n  billing:\n    status: MAPPED\n    detail: billing/overview.md\n  report:\n    status: MAPPED\n    detail: report/overview.md\n",
+    );
+    write(dir.path(), "docs/arrows/report/overview.md", "# report\n");
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+    let r = raw(
+        &c,
+        "lid_next_spec_id",
+        json!({"project_root": root, "segment_id": "report"}),
+    )
+    .await;
+    let text = error_text(&r);
+    assert!(text.contains("has no specs file"), "{text}");
+    assert!(!text.contains("segment not found"), "{text}");
+}
+
+#[tokio::test]
+async fn list_specs_selects_by_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+
+    let specs = ok(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "ids": ["auth-001"]}),
+    )
+    .await;
+    assert_eq!(ids(&specs), ["AUTH-001"]);
+
+    let specs = ok(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "ids": ["AUTH-001", "BILLING-001"], "segment_id": "billing"}),
+    )
+    .await;
+    assert_eq!(ids(&specs), ["BILLING-001"], "ids and segment intersect");
+
+    let r = raw(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "ids": ["AUTH-999"]}),
+    )
+    .await;
+    let text = error_text(&r);
+    assert!(text.contains("spec not found"), "{text}");
+
+    let r = raw(
+        &c,
+        "lid_list_specs",
+        json!({"project_root": root, "ids": ["bogus"]}),
+    )
+    .await;
+    let text = error_text(&r);
+    assert!(text.contains("invalid spec id"), "{text}");
+}

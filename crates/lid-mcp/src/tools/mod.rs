@@ -16,7 +16,8 @@ pub mod status;
 pub mod write_segment;
 pub mod write_spec;
 
-/// A check's explanation as Markdown, shared by the MCP resource and lidc.
+/// A check's explanation as Markdown for the `lid://checks/<id>` resource: the
+/// same summary and details `lidc explain <id>` prints.
 #[must_use]
 pub fn explain_text(id: lid_core::CheckId) -> String {
     let e = id.explain();
