@@ -607,6 +607,46 @@ fn a_workspace_without_an_index_is_no_project() {
 }
 
 #[test]
+fn an_unchanged_summary_is_not_resent() {
+    let (_dir, root) = repo_with_problems();
+    let index = root.join("docs/arrows/index.yaml");
+    let mut s = Session::start_with(&root, &opt_in());
+    let first = s.wait_summary(0, "the startup check", |v| v["status"] == "checked");
+    let seen = s.summaries.borrow().len();
+
+    // A save that changes nothing reloads to the same result.
+    s.save(&index);
+    s.drain(Duration::from_millis(1500));
+    // A save that changes the result: its summary must be the next one.
+    fs::write(&index, ACYCLIC_INDEX).unwrap();
+    s.save(&index);
+    let next = s.wait_summary(seen, "the cycle fixed", |v| *v != first);
+    assert_eq!(
+        s.summaries.borrow()[seen],
+        next,
+        "an unchanged summary was resent: {:?}",
+        s.summaries.borrow()
+    );
+}
+
+#[test]
+fn deleting_the_index_sends_no_project() {
+    let (_dir, root) = repo_with_problems();
+    let index = root.join("docs/arrows/index.yaml");
+    let mut s = Session::start_with(&root, &opt_in());
+    s.wait_summary(0, "the startup check", |v| v["status"] == "checked");
+    let seen = s.summaries.borrow().len();
+
+    fs::remove_file(&index).unwrap();
+    s.save(&index);
+    let v = s.wait_summary(seen, "no project", |v| v["status"] != "checked");
+    assert_eq!(
+        v,
+        json!({"status": "noProject", "errors": 0, "warnings": 0, "infos": 0, "files": []})
+    );
+}
+
+#[test]
 fn a_clean_repo_gets_a_summary_too() {
     // The first discovery of a repo without findings stores the same empty
     // map it started from; the summary must be sent anyway.
