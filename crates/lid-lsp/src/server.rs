@@ -398,6 +398,21 @@ fn watcher_globs() -> Vec<String> {
     .collect()
 }
 
+/// `path` as a glob that matches only itself: each metacharacter that can
+/// open a pattern (`*`, `?`, `[`, `{`, `}`) sits alone in a class. A `]` is
+/// literal once no `[` is left open.
+fn glob_literal(path: &str) -> String {
+    let mut glob = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if matches!(ch, '*' | '?' | '[' | '{' | '}') {
+            glob.extend(['[', ch, ']']);
+        } else {
+            glob.push(ch);
+        }
+    }
+    glob
+}
+
 /// The registration ID of [`evidence_globs`]' watchers.
 const EVIDENCE_WATCHER: &str = "lid-evidence-watcher";
 
@@ -413,7 +428,7 @@ fn evidence_globs(repo: &LidRepo, git: Option<&GitDirs>) -> Vec<String> {
     let classifier = lid_core::parse::source::PathClassifier::from_arrow_docs(&repo.arrow_docs);
     let mut globs: Vec<String> = classifier
         .declared()
-        .map(|p| p.to_string_lossy())
+        .map(|p| glob_literal(&p.to_string_lossy()))
         .flat_map(|p| [format!("**/{p}"), format!("**/{p}/**")])
         .collect();
     globs.extend(settings.results.iter().map(|p| {
@@ -1787,6 +1802,38 @@ mod tests {
             unwatched.is_empty(),
             "unwatched citation files: {unwatched:?}"
         );
+    }
+
+    #[test]
+    fn a_declared_path_with_glob_metacharacters_is_watched_literally() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let doc = "# Arrow: app\n\n## References\n\n### Tests\n- `app/[slug]/`\n- `w*ld?/`\n\n### Code\n- `{a,b}/x]y`\n";
+        for (path, text) in [
+            ("docs/arrows/index.yaml", "schema_version: 2\narrows: {}\n"),
+            ("docs/arrows/app.md", doc),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let repo = LidRepo::discover(root).unwrap();
+        let mut globs = globset::GlobSetBuilder::new();
+        for glob in evidence_globs(&repo, None) {
+            globs.add(globset::Glob::new(&glob).unwrap());
+        }
+        let globs = globs.build().unwrap();
+        for literal in [
+            "app/[slug]/page.feature",
+            "w*ld?/case.txt",
+            "{a,b}/x]y",
+            "{a,b}/x]y/gen.txt",
+        ] {
+            assert!(globs.is_match(literal), "{literal} is not watched");
+        }
+        for other in ["app/s/page.feature", "world/case.txt", "a/x]y"] {
+            assert!(!globs.is_match(other), "{other} matched a declared path");
+        }
     }
 
     /// A server driven in process: what it sends the client arrives on the
