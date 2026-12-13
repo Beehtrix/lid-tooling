@@ -17,7 +17,10 @@ if [ -z "${TOKEN:-}" ]; then
   echo "::error::JETBRAINS_MARKETPLACE_TOKEN is not set"; exit 1
 fi
 
+# Bounded, so an endpoint that never answers fails in seconds, not when the
+# runner's job limit hits.
 status=$(curl -s -o /dev/null -w '%{http_code}' \
+  --connect-timeout 10 --max-time 30 \
   -H "Authorization: Bearer ${TOKEN}" \
   -X POST "${url}") || {
   echo "::error::cannot reach the JetBrains upload endpoint"; exit 1
