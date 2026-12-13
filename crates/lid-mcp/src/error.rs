@@ -83,3 +83,36 @@ impl From<McpToolError> for ErrorData {
         ErrorData::invalid_params(e.to_string(), None)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_errors_map_to_tool_errors() {
+        let prefix = EditError::PrefixMismatch {
+            id: "X-1".into(),
+            prefix: "Y".into(),
+        };
+        assert!(matches!(
+            McpToolError::from(prefix),
+            McpToolError::InvalidSpecId(m) if m.contains("X-1") && m.contains('Y')
+        ));
+        assert!(matches!(
+            McpToolError::from(EditError::SegmentNotFound("auth".into())),
+            McpToolError::SegmentNotFound(s) if s == "auth"
+        ));
+        let missing = EditError::ConnectionNotFound {
+            segment: "auth".into(),
+            target: "billing".into(),
+        };
+        assert!(matches!(
+            McpToolError::from(missing),
+            McpToolError::InvalidInput(m) if m.contains("auth") && m.contains("billing")
+        ));
+        assert!(matches!(
+            McpToolError::from(EditError::InvalidRelation("loop".into())),
+            McpToolError::InvalidInput(_)
+        ));
+    }
+}

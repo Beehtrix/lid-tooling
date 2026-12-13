@@ -82,10 +82,12 @@ pub struct UpdateSegmentInput {
     /// When present, replace the `blocks` array (empty list → remove field).
     #[serde(default)]
     pub blocks: Option<Vec<String>>,
-    /// When present, replace the `children` array (empty list → remove field).
+    /// When present, replace the `children` array (empty list → remove field)
+    /// and set or clear each added or removed child's `parent` to match.
     #[serde(default)]
     pub children: Option<Vec<String>>,
-    /// When present, set or clear the `parent` field (empty string → clear).
+    /// When present, set or clear the `parent` field (empty string → clear)
+    /// and move the segment between the old and new parent's `children`.
     #[serde(default)]
     pub parent: Option<String>,
 }

@@ -188,10 +188,14 @@ pub fn add_segment(repo: &LidRepo, input: &AddSegment) -> Result<String, EditErr
     Ok(format!("added segment {seg} (prefix: {spec_prefix})"))
 }
 
-/// Patch the given fields of an existing segment.
+/// Patch the given fields of an existing segment. `parent` and `children`
+/// are kept two-sided: the other segment's side is updated too.
 ///
 /// # Errors
-/// [`EditError::SegmentNotFound`] or [`EditError::Io`].
+/// [`EditError::SegmentNotFound`] when the segment, the parent or a child is
+/// not in `index.yaml`, [`EditError::InvalidSegmentId`] for a bad `parent`,
+/// [`EditError::InvalidRelation`] for a self-link or a child that is also the
+/// parent, or [`EditError::Io`].
 pub fn update_segment(repo: &LidRepo, input: &UpdateSegment) -> Result<String, EditError> {
     let seg = input.segment_id.as_str();
     if !repo.index.arrows.contains_key(&input.segment_id) {
@@ -212,11 +216,12 @@ pub fn update_segment(repo: &LidRepo, input: &UpdateSegment) -> Result<String, E
     if let Some(b) = &input.blocks {
         text.set_list(seg, "blocks", &ids_to_strings(b))?;
     }
-    if let Some(c) = &input.children {
-        text.set_list(seg, "children", &ids_to_strings(c))?;
-    }
     if let Some(p) = &input.parent {
         set_parent(&mut text, &input.segment_id, non_empty(p))?;
+    }
+    // After set_parent, so a child that is also the new parent is caught.
+    if let Some(c) = &input.children {
+        set_children(&mut text, seg, c)?;
     }
 
     ensure_within(&repo.root, &index_path)?;
@@ -528,6 +533,47 @@ fn set_parent(text: &mut Text, segment: &SegmentId, new: Option<&str>) -> Result
         }
     }
     text.set_scalar(seg, "parent", new)
+}
+
+/// Replace `segment`'s `children` with `new`, keeping each child's `parent`
+/// in step: removed children lose `parent: segment`, added ones leave their
+/// old parent's `children` and point at `segment`.
+fn set_children(text: &mut Text, seg: &str, new: &[SegmentId]) -> Result<(), EditError> {
+    let parent = text.scalar(seg, "parent")?;
+    for child in new {
+        let c = child.as_str();
+        if c == seg {
+            return Err(EditError::InvalidRelation(format!(
+                "{seg} cannot be its own child"
+            )));
+        }
+        if parent.as_deref() == Some(c) {
+            return Err(EditError::InvalidRelation(format!(
+                "{c} cannot be both parent and child of {seg}"
+            )));
+        }
+        if !text.has_segment(c) {
+            return Err(EditError::SegmentNotFound(c.to_owned()));
+        }
+    }
+    for old in text.list(seg, "children")? {
+        if !new.iter().any(|c| c.as_str() == old)
+            && text.has_segment(&old)
+            && text.scalar(&old, "parent")?.as_deref() == Some(seg)
+        {
+            text.set_scalar(&old, "parent", None)?;
+        }
+    }
+    for child in new {
+        let c = child.as_str();
+        if let Some(old) = text.scalar(c, "parent")?
+            && old != seg
+        {
+            text.remove_from_list(&old, "children", c)?;
+        }
+        text.set_scalar(c, "parent", Some(seg))?;
+    }
+    text.set_list(seg, "children", &ids_to_strings(new))
 }
 
 /// Reject a `detail` that is empty, absolute, or resolves (lexically, from
@@ -1039,7 +1085,8 @@ fn parse_list(text: &str) -> Vec<String> {
 
 /// Build a two-space-indented YAML block for a new segment (no trailing newline).
 #[must_use]
-pub fn build_segment_block(
+#[cfg(test)]
+fn build_segment_block(
     seg_id: &str,
     status: &str,
     detail: &str,
@@ -1050,7 +1097,8 @@ pub fn build_segment_block(
     build_segment_block_indented(seg_id, status, detail, blocks, children, parent, (2, 4))
 }
 
-/// [`build_segment_block`] with the segment and field indents to use.
+/// Build a YAML block for a new segment (no trailing newline) with the
+/// segment and field indents to use.
 fn build_segment_block_indented(
     seg_id: &str,
     status: &str,
@@ -1088,7 +1136,8 @@ fn join_ids(ids: &[SegmentId]) -> String {
 ///
 /// # Errors
 /// [`EditError::InvalidIndex`] when there is no top-level `arrows:` key.
-pub fn insert_into_arrows(content: &str, block: &str) -> Result<String, EditError> {
+#[cfg(test)]
+fn insert_into_arrows(content: &str, block: &str) -> Result<String, EditError> {
     let mut text = Text::parse(content);
     text.insert_segment(|_, _| block.to_owned())?;
     Ok(text.render())
@@ -1101,7 +1150,8 @@ pub fn insert_into_arrows(content: &str, block: &str) -> Result<String, EditErro
 /// # Errors
 /// [`EditError::SegmentNotFound`] when `seg_id` has no header under
 /// `arrows:`, or [`EditError::InvalidIndex`] without an `arrows:` key.
-pub fn patch_segment_scalar(
+#[cfg(test)]
+fn patch_segment_scalar(
     content: &str,
     seg_id: &str,
     field: &str,
@@ -1118,7 +1168,8 @@ pub fn patch_segment_scalar(
 ///
 /// # Errors
 /// As [`patch_segment_scalar`].
-pub fn patch_segment_inline_array(
+#[cfg(test)]
+fn patch_segment_inline_array(
     content: &str,
     seg_id: &str,
     field: &str,
@@ -1135,7 +1186,8 @@ pub fn patch_segment_inline_array(
 ///
 /// # Errors
 /// As [`patch_segment_scalar`].
-pub fn list_field(content: &str, seg_id: &str, field: &str) -> Result<Vec<String>, EditError> {
+#[cfg(test)]
+fn list_field(content: &str, seg_id: &str, field: &str) -> Result<Vec<String>, EditError> {
     Text::parse(content).list(seg_id, field)
 }
 
@@ -1148,7 +1200,7 @@ fn is_special_char(c: char) -> bool {
 /// scalar could misread: indicators, surrounding space, control characters, or
 /// words YAML would turn into a bool, null or number.
 #[must_use]
-pub fn yaml_scalar(s: &str) -> String {
+fn yaml_scalar(s: &str) -> String {
     let lower = s.to_ascii_lowercase();
     let needs_quotes = s.is_empty()
         || s.contains([
@@ -2238,5 +2290,75 @@ arrows:
         );
         assert_eq!(derive_prefix_from_id("AUTH-UI"), None);
         assert_eq!(derive_prefix_from_id("AUTH"), None);
+    }
+
+    #[test]
+    fn update_children_unknown_child_is_rejected_and_writes_nothing() {
+        let (_dir, repo) = fixture_repo();
+        let before = read_index(&repo);
+        let mut input = update("auth");
+        input.children = Some(vec![seg("ghost")]);
+        assert!(matches!(
+            update_segment(&repo, &input).unwrap_err(),
+            EditError::SegmentNotFound(s) if s == "ghost"
+        ));
+        assert_eq!(read_index(&repo), before);
+    }
+
+    #[test]
+    fn update_children_backfills_parent_and_detaches_from_old_parent() {
+        let (_dir, repo) = fixture_repo();
+        add_segment(&repo, &add("pay")).unwrap();
+        let repo = reload(&repo);
+        let mut first = update("auth");
+        first.children = Some(vec![seg("pay")]);
+        update_segment(&repo, &first).unwrap();
+        let r = reload(&repo);
+        assert_eq!(r.index.arrows[&seg("pay")].parent, Some(seg("auth")));
+
+        let mut second = update("billing");
+        second.children = Some(vec![seg("pay")]);
+        update_segment(&r, &second).unwrap();
+        let r = reload(&r);
+        assert_eq!(r.index.arrows[&seg("pay")].parent, Some(seg("billing")));
+        assert_eq!(r.index.arrows[&seg("auth")].children, []);
+        assert_eq!(r.index.arrows[&seg("billing")].children, vec![seg("pay")]);
+    }
+
+    #[test]
+    fn update_children_removing_a_child_clears_its_parent() {
+        let (_dir, repo) = fixture_repo();
+        let mut set = update("auth");
+        set.children = Some(vec![seg("billing")]);
+        update_segment(&repo, &set).unwrap();
+        let r = reload(&repo);
+        assert_eq!(r.index.arrows[&seg("billing")].parent, Some(seg("auth")));
+
+        let mut clear = update("auth");
+        clear.children = Some(vec![]);
+        update_segment(&r, &clear).unwrap();
+        let r = reload(&r);
+        assert_eq!(r.index.arrows[&seg("auth")].children, []);
+        assert_eq!(r.index.arrows[&seg("billing")].parent, None);
+    }
+
+    #[test]
+    fn update_children_rejects_self_and_a_child_that_is_also_the_parent() {
+        let (_dir, repo) = fixture_repo();
+        let before = read_index(&repo);
+        let mut both = update("auth");
+        both.children = Some(vec![seg("billing")]);
+        both.parent = Some("billing".to_owned());
+        assert!(matches!(
+            update_segment(&repo, &both).unwrap_err(),
+            EditError::InvalidRelation(_)
+        ));
+        let mut own = update("auth");
+        own.children = Some(vec![seg("auth")]);
+        assert!(matches!(
+            update_segment(&repo, &own).unwrap_err(),
+            EditError::InvalidRelation(_)
+        ));
+        assert_eq!(read_index(&repo), before);
     }
 }
