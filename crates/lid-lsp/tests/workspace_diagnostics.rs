@@ -888,6 +888,71 @@ fn staleness_follows_unsaved_buffers() {
     s.wait_publish(&specs, "fresh again once closed", |d| !has("staleness")(d));
 }
 
+#[test]
+fn a_failed_load_shows_no_staleness_from_buffers() {
+    let (_dir, root) = stamped_project();
+    let index = root.join("docs/arrows/index.yaml");
+    let specs = root.join("docs/intent/auth/auth-specs.md");
+    let test = root.join("tests/a.rs");
+    let saved = fs::read_to_string(&test).unwrap();
+    let mut s = Session::start(&root);
+    s.drain(Duration::from_millis(500));
+
+    let good = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        good.replacen("arrows:\n", "arrows: [a]\nunused:\n", 1),
+    )
+    .unwrap();
+    s.save(&index);
+    s.wait_publish(&index, "the load error", has("load"));
+
+    // The cited block edited while the project fails to load: the one load
+    // error stands for every finding, so the spec gets no staleness.
+    s.notify(
+        "textDocument/didOpen",
+        &json!({"textDocument": {"uri": uri(&test), "languageId": "rust", "version": 1,
+            "text": saved.replace("assert!(true)", "assert!(false)")}}),
+    );
+    // The edited file is published after every file its edit moved.
+    s.wait_publish(&test, "the edited test file", |_| true);
+    let target = uri(&specs);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while let Ok(msg) =
+        s.rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        if let Some(diags) = s.record(&msg)
+            && msg["params"]["uri"] == target.as_str()
+        {
+            assert!(!has("staleness")(&diags), "{diags:?}");
+        }
+    }
+    let latest = s.latest.borrow().get(&target).cloned().unwrap_or_default();
+    assert!(!has("staleness")(&latest), "{latest:?}");
+}
+
+#[test]
+fn an_unsaved_new_test_file_counts_on_a_symlinked_root() {
+    let (dir, _root) = stamped_project();
+    // As the client spells it: on macOS the temp folder is under the
+    // `/var` symlink, while the server resolves the root to `/private/var`.
+    let spelled = dir.path();
+    let specs = spelled.join("docs/intent/auth/auth-specs.md");
+    let new_test = spelled.join("tests/b.rs");
+    let mut s = Session::start(spelled);
+    s.drain(Duration::from_millis(500));
+    s.notify(
+        "textDocument/didOpen",
+        &json!({"textDocument": {"uri": uri(&new_test), "languageId": "rust", "version": 1,
+            "text": "// @spec AUTH-001\n#[test]\nfn b() {}\n"}}),
+    );
+    s.wait_publish(
+        &specs,
+        "a staleness warning from the new file",
+        has("staleness"),
+    );
+}
+
 /// Whether a watcher glob of the forms the server registers (`**/*.ext` or
 /// `**/name`) matches the file `name`.
 fn glob_matches(glob: &str, name: &str) -> bool {

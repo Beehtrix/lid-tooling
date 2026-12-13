@@ -241,12 +241,12 @@ fn affects_staleness(repo: &LidRepo, path: &Path) -> bool {
 /// The `staleness` diagnostics of `repo` with every open buffer of `store`
 /// read in place of its file, as the last load's would be: none when the
 /// project's settings leave the check out, less what the baseline records.
-fn live_staleness(repo: &LidRepo, store: &DocStore) -> WorkspaceMap {
+/// Blocking: call it from `spawn_blocking`.
+fn live_staleness(repo: &LidRepo, docs: &[Arc<lid_core::store::Document>]) -> WorkspaceMap {
     if !lid_core::settings::runs_by_default(repo, CheckId::Staleness) {
         return WorkspaceMap::new();
     }
-    let buffers: lid_core::stamp::Buffers = store
-        .snapshot_all()
+    let buffers: lid_core::stamp::Buffers = docs
         .iter()
         .filter_map(|doc| {
             let path = canonical_path(&Url::parse(&doc.uri).ok()?)?;
@@ -254,10 +254,13 @@ fn live_staleness(repo: &LidRepo, store: &DocStore) -> WorkspaceMap {
         })
         .collect();
     let mut findings = lid_core::stamp::staleness_with(repo, &buffers);
-    if let Some(path) = repo.settings().baseline
-        && let Ok(split) = lid_core::settings::split_by_baseline(repo, findings.clone(), &path)
-    {
-        findings = split.new;
+    if let Some(path) = repo.settings().baseline {
+        // As in `load`: a baseline that cannot be read hides nothing. Debug
+        // level, as this runs on every edit; the load warns once.
+        match lid_core::settings::split_by_baseline(repo, findings.clone(), &path) {
+            Ok(split) => findings = split.new,
+            Err(e) => tracing::debug!(error = %e, "settings.baseline not applied"),
+        }
     }
     wsd::group_findings(&repo.root, &findings)
 }
@@ -863,7 +866,7 @@ impl State {
     /// every file but `skip` whose live staleness changed: an edit in one
     /// file can make a stamped spec in another stale, or fresh again. The
     /// caller holds `publish_lock`.
-    async fn refresh_live(&self, repo: &LidRepo, skip: Option<&Path>) -> WorkspaceMap {
+    async fn refresh_live(&self, repo: &Arc<LidRepo>, skip: Option<&Path>) -> WorkspaceMap {
         let live = self.current_live(repo).await;
         let old = std::mem::replace(&mut *self.live_staleness.write().await, live.clone());
         let changed: BTreeSet<&PathBuf> = old
@@ -879,11 +882,19 @@ impl State {
 
     /// The live staleness of `repo` and the open buffers; none while the
     /// project fails to load, whose one `load` error replaces every finding.
-    async fn current_live(&self, repo: &LidRepo) -> WorkspaceMap {
+    async fn current_live(&self, repo: &Arc<LidRepo>) -> WorkspaceMap {
         if self.last_load_error.lock().await.is_some() {
             return WorkspaceMap::new();
         }
-        live_staleness(repo, &self.store)
+        let repo = Arc::clone(repo);
+        let docs = self.store.snapshot_all();
+        match tokio::task::spawn_blocking(move || live_staleness(&repo, &docs)).await {
+            Ok(live) => live,
+            Err(e) => {
+                tracing::error!(error = %e, "live staleness task failed — showing none");
+                WorkspaceMap::new()
+            }
+        }
     }
 
     /// Publish the file at `path` with its stored workspace diagnostics, its
@@ -958,7 +969,7 @@ impl State {
             std::mem::replace(&mut *stored, map.clone())
         };
         let repo = self.repo.read().await.clone();
-        let live = match repo.as_deref() {
+        let live = match repo.as_ref() {
             Some(r) => self.current_live(r).await,
             None => WorkspaceMap::new(),
         };
@@ -1814,6 +1825,101 @@ mod tests {
             "/p/docs/intent/auth/auth-specs.md"
         )));
         assert!(!is_arrow_doc_buffer(&url("/p/docs/arrows/index.yaml")));
+    }
+
+    /// Whether the main task ran while the live recompute read a file.
+    #[cfg(unix)]
+    static RAN_DURING_READ: AtomicBool = AtomicBool::new(false);
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_live_recompute_reads_files_off_the_async_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let w = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        w(
+            "docs/arrows/index.yaml",
+            "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+        );
+        w("docs/arrows/auth.md", "# auth\n");
+        w(
+            "docs/intent/auth/auth-specs.md",
+            "# auth\n\n- [x] **AUTH-001**: a.\n",
+        );
+        let cited = "// @spec AUTH-001\n#[test]\nfn a() {}\n";
+        w("tests/a.rs", cited);
+        let repo = Arc::new(LidRepo::discover(&root).unwrap());
+        lid_core::stamp::stamp(&repo, None, "ok").unwrap();
+        // The cited test file becomes a pipe: reading it waits for a writer.
+        let test = root.join("tests/a.rs");
+        std::fs::remove_file(&test).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&test)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let writer = std::thread::spawn({
+            let test = test.clone();
+            move || {
+                std::thread::sleep(Duration::from_secs(2));
+                let ran = RAN_DURING_READ.load(Ordering::SeqCst);
+                std::fs::write(&test, cited).unwrap();
+                ran
+            }
+        });
+
+        let (service, _socket) = tower_lsp::LspService::new(LidServer::new);
+        let state = Arc::clone(&service.inner().state);
+        let live = tokio::spawn(async move { state.current_live(&repo).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        RAN_DURING_READ.store(true, Ordering::SeqCst);
+        let live = live.await.unwrap();
+        assert!(writer.join().unwrap(), "the read blocked the async thread");
+        assert!(live.is_empty(), "{live:?}");
+    }
+
+    /// A writer into a shared buffer, for capturing logs.
+    #[derive(Clone)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_baseline_the_live_recompute_cannot_read_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let arrows = root.join("docs/arrows");
+        std::fs::create_dir_all(&arrows).unwrap();
+        std::fs::write(
+            arrows.join("index.yaml"),
+            "schema_version: 2\nsettings:\n  baseline: missing.json\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+        )
+        .unwrap();
+        std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
+        let repo = LidRepo::discover(&root).unwrap();
+        let out = Capture(Arc::default());
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer({
+                let out = out.clone();
+                move || out.clone()
+            })
+            .finish();
+        tracing::subscriber::with_default(subscriber, || live_staleness(&repo, &[]));
+        let logged = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("settings.baseline not applied"), "{logged}");
     }
 
     static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

@@ -159,6 +159,52 @@ pub fn in_nested_project(root: &Path, path: &Path) -> bool {
     })
 }
 
+/// Whether [`scan_path_with`] on `root` would read the file at `path`,
+/// which need not exist (an unsaved buffer): it is under `root`, not in a
+/// nested LID project, not hidden, and not ignored by a `.ignore` or (in a
+/// git repository) `.gitignore` file from `root` down to its folder.
+#[must_use]
+pub fn would_scan(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    if rel.as_os_str().is_empty() || in_nested_project(root, path) {
+        return false;
+    }
+    if rel
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return false;
+    }
+    let in_git = root.ancestors().any(|d| d.join(".git").exists());
+    let dirs: Vec<&Path> = path
+        .ancestors()
+        .skip(1)
+        .take_while(|d| d.starts_with(root))
+        .collect();
+    // As the walker ranks them: any `.ignore` before any `.gitignore`, and
+    // within each kind the deepest file that matches decides.
+    for name in [".ignore", ".gitignore"] {
+        if name == ".gitignore" && !in_git {
+            continue;
+        }
+        for dir in &dirs {
+            let file = dir.join(name);
+            if !file.is_file() {
+                continue;
+            }
+            let (matcher, _) = ignore::gitignore::Gitignore::new(&file);
+            match matcher.matched_path_or_any_parents(path, false) {
+                ignore::Match::Ignore(_) => return false,
+                ignore::Match::Whitelist(_) => return true,
+                ignore::Match::None => {}
+            }
+        }
+    }
+    true
+}
+
 /// Walk `root` and collect every `@spec` citation in source files, with
 /// the built-in conventions deciding each citation's kind.
 ///

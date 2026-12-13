@@ -395,13 +395,16 @@ impl View {
             let Ok(rel) = abs.strip_prefix(&repo.root) else {
                 continue;
             };
-            // Only a file the load scanned, or a new one: a saved file it
-            // left out (ignored, or in a nested project) cites nothing.
+            // Only a file the load scanned or would scan: one it leaves
+            // out (ignored, or in a nested project) cites nothing, saved or
+            // not.
             let scanned = repo
                 .citations
                 .iter()
                 .any(|c| repo.root.join(&c.file) == *abs);
-            if classifier.classify(rel) != CitationKind::Test || (!scanned && abs.exists()) {
+            if classifier.classify(rel) != CitationKind::Test
+                || !(scanned || crate::parse::source::would_scan(&repo.root, abs))
+            {
                 continue;
             }
             citations.extend(
@@ -1121,6 +1124,53 @@ mod tests {
             ),
         ]);
         assert_eq!(staleness_with(&repo, &elsewhere).len(), 0);
+    }
+
+    #[test]
+    fn a_first_citation_in_a_saved_uncited_test_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("tests")).unwrap();
+        fs::write(dir.path().join("tests/b.rs"), "#[test]\nfn c() {}\n").unwrap();
+        let repo = project(dir.path());
+        stamp(&repo, None, "ok").unwrap();
+        let b = repo.root.join("tests/b.rs");
+        let got = staleness_with(
+            &repo,
+            &Buffers::from([(b, "// @spec AUTH-001\n#[test]\nfn c() {}\n".into())]),
+        );
+        let ids: Vec<String> = got
+            .iter()
+            .map(|f| f.spec.as_ref().unwrap().to_string())
+            .collect();
+        assert_eq!(ids, ["AUTH-001"], "{got:?}");
+    }
+
+    #[test]
+    fn a_new_buffer_the_load_would_leave_out_cites_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        // `.gitignore` applies only inside a git repository.
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::write(dir.path().join(".gitignore"), "tests/gen/\n").unwrap();
+        let repo = project(dir.path());
+        stamp(&repo, None, "ok").unwrap();
+        let nested = repo.root.join("tests/fixture");
+        fs::create_dir_all(nested.join("docs/arrows")).unwrap();
+        fs::write(
+            nested.join("docs/arrows/index.yaml"),
+            "schema_version: 2\narrows: {}\n",
+        )
+        .unwrap();
+        for unsaved in [
+            nested.join("tests/new.rs"),
+            repo.root.join("tests/gen/new.rs"),
+            repo.root.join("tests/.hidden/new.rs"),
+        ] {
+            let got = staleness_with(
+                &repo,
+                &Buffers::from([(unsaved.clone(), "// @spec AUTH-001\n".into())]),
+            );
+            assert_eq!(got.len(), 0, "{unsaved:?}: {got:?}");
+        }
     }
 
     #[test]
