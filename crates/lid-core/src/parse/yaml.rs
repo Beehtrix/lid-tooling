@@ -380,6 +380,30 @@ arrows:
     }
 
     #[test]
+    fn tagged_values_are_repaired_not_refused() {
+        let idx = parse(
+            "schema_version: 2\ntaxonomy:\n  auth: !x standalone\narrows:\n  auth:\n    status: !x OK\n    detail: auth.md\n",
+        )
+        .unwrap();
+        assert_eq!(idx.arrows[&seg("auth")].status, Status::Unmapped);
+        assert!(idx.taxonomy.is_empty(), "{:?}", idx.taxonomy);
+        let keys: Vec<&str> = idx.problems.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["taxonomy.auth", "arrows.auth.status"]);
+    }
+
+    #[test]
+    fn a_null_taxonomy_is_empty() {
+        for null in ["~", "null"] {
+            let idx = parse(&format!(
+                "schema_version: 2\ntaxonomy: {null}\narrows:\n  auth:\n    status: OK\n    detail: auth.md\n"
+            ))
+            .unwrap();
+            assert!(idx.taxonomy.is_empty(), "{:?}", idx.taxonomy);
+            assert!(idx.problems.is_empty(), "{:?}", idx.problems);
+        }
+    }
+
+    #[test]
     fn a_shape_error_keeps_its_line_number() {
         let err = parse("schema_version: 2\narrows:\n  - auth\n").unwrap_err();
         assert!(err.to_string().contains("line 3"), "{err}");

@@ -210,48 +210,42 @@ pub struct ArrowIndex {
     pub problems: Vec<IndexProblem>,
 }
 
-/// A YAML value the lenient fields accept as written, or set aside.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Lenient {
-    Text(String),
-    List(Vec<String>),
-    Other(serde::de::IgnoredAny),
-}
-
 fn unmapped() -> Status {
     Status::Unmapped
 }
 
 // Deserializing from the text, not a parsed `Value`, keeps every scalar as
-// written: `audited_sha: 8527123` stays a string rather than a number.
+// written: `audited_sha: 8527123` stays a string rather than a number. The
+// lenient fields still go through `Value`, which, unlike an untagged enum,
+// accepts a tagged node, so they repair exactly what `parse::yaml` reports.
 fn lenient_status<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Status, D::Error> {
-    Ok(match Lenient::deserialize(d)? {
-        Lenient::Text(s) => Status::ALL
+    Ok(match serde_yaml_ng::Value::deserialize(d)? {
+        serde_yaml_ng::Value::String(s) => Status::ALL
             .into_iter()
             .find(|st| st.as_str() == s)
             .unwrap_or(Status::Unmapped),
-        Lenient::List(_) | Lenient::Other(_) => Status::Unmapped,
+        _ => Status::Unmapped,
     })
 }
 
 fn lenient_taxonomy<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, Vec<SegmentId>>, D::Error> {
-    let raw = BTreeMap::<String, Option<Lenient>>::deserialize(d)?;
+    use serde_yaml_ng::Value;
+    let raw = Option::<BTreeMap<String, Value>>::deserialize(d)?.unwrap_or_default();
     Ok(raw
         .into_iter()
         .filter_map(|(name, members)| {
             let ids = match members {
-                None => Some(Vec::new()),
-                Some(Lenient::Text(s)) if s == "standalone" => {
+                Value::Null => Some(Vec::new()),
+                Value::String(s) if s == "standalone" => {
                     SegmentId::parse(&name).ok().map(|id| vec![id])
                 }
-                Some(Lenient::List(items)) => items
+                Value::Sequence(items) => items
                     .iter()
-                    .map(|i| SegmentId::parse(i).ok())
+                    .map(|i| i.as_str().and_then(|s| SegmentId::parse(s).ok()))
                     .collect::<Option<Vec<_>>>(),
-                Some(_) => None,
+                _ => None,
             };
             ids.map(|ids| (name, ids))
         })
