@@ -61,7 +61,7 @@ fn shape_hint(value: &Value) -> Option<String> {
     let root = value.as_mapping();
     let get = |key: &str| root.and_then(|m| m.get(key));
     let mut hints = Vec::new();
-    if get("schema_version").is_none() {
+    if get("schema_version").is_none_or(Value::is_null) {
         hints.push(
             "LID's index.yaml starts with `schema_version: 2` (or 1 for the flat docs/specs/ and \
              docs/llds/ layout)"
@@ -474,6 +474,12 @@ arrows: {}
     }
 
     #[test]
+    fn a_null_schema_version_says_how_lid_indexes_start() {
+        let msg = shape_error("schema_version:\narrows: {}\n");
+        assert!(msg.contains("starts with `schema_version: 2`"), "{msg}");
+    }
+
+    #[test]
     fn every_hint_that_applies_is_given_at_once() {
         let msg = shape_error("segments:\n  - id: auth\n");
         assert!(msg.contains("`schema_version: 2`"), "{msg}");
@@ -494,6 +500,18 @@ arrows: {}
         assert!(msg.contains("`PAID`"), "{msg}");
         // serde places it at the segment it belongs to.
         assert!(msg.contains("line 4"), "{msg}");
+    }
+
+    #[test]
+    fn an_invalid_segment_id_in_a_list_or_merged_into_is_named() {
+        let msg = shape_error(
+            "schema_version: 2\narrows:\n  auth:\n    status: OK\n    detail: auth.md\n    children: [Bad]\n",
+        );
+        assert!(msg.contains("`Bad` is not one"), "{msg}");
+        let msg = shape_error(
+            "schema_version: 2\narrows:\n  auth:\n    status: MERGED\n    detail: auth.md\n    merged_into: Bad\n",
+        );
+        assert!(msg.contains("`Bad` is not one"), "{msg}");
     }
 
     #[test]
