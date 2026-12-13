@@ -191,7 +191,10 @@ struct FixArgs {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => return usage_error(&e),
+    };
     match run(&cli) {
         Ok(exit) => exit,
         Err(e) => {
@@ -208,6 +211,27 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// A command line clap rejects. Under `--json` it is reported like any other
+/// error; help and version output, and everything without `--json`, stay clap's.
+fn usage_error(e: &clap::Error) -> ExitCode {
+    use clap::error::ErrorKind;
+    let is_output = matches!(
+        e.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    // The parse failed, so `--json` can only be looked for in the raw arguments.
+    if is_output || !std::env::args_os().any(|a| a == "--json") {
+        e.exit();
+    }
+    let message = e.render().to_string();
+    let message = message.trim_end();
+    let message = message.strip_prefix("error: ").unwrap_or(message);
+    println!("{}", serde_json::json!({"error": {"message": message}}));
+    ExitCode::from(2)
 }
 
 /// The error and its causes, skipping a cause whose text its parent already
@@ -345,8 +369,11 @@ fn cmd_init(root: Option<&Path>, json: bool, args: &InitArgs) -> Result<ExitCode
                 .map(|r| r.path.as_str())
                 .collect()
         };
+        // lid_init reports the canonical path, not the --root value as typed.
+        let root =
+            fs::canonicalize(&dir).with_context(|| format!("resolving {}", dir.display()))?;
         let out = serde_json::json!({
-            "root": dir.display().to_string(),
+            "root": root.display().to_string(),
             "segment": seg,
             "files_created": paths(true),
             "files_kept": paths(false),

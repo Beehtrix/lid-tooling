@@ -419,3 +419,82 @@ fn init_can_be_retried_after_a_failed_step() {
         .success();
     assert!(dir.path().join("docs/intent/core/core-specs.md").exists());
 }
+
+fn json_stdout(out: &std::process::Output) -> serde_json::Value {
+    serde_json::from_slice(&out.stdout).expect("stdout is JSON")
+}
+
+#[test]
+fn json_init_reports_created_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("AGENTS.md"), "# Mine\n").unwrap();
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--json", "--root", dir.path().to_str().unwrap(), "init"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v = json_stdout(&out);
+    let obj = v.as_object().unwrap();
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["files_created", "files_kept", "root", "segment"]);
+    assert_eq!(v["segment"], "core");
+    assert_eq!(v["files_kept"], serde_json::json!(["AGENTS.md"]));
+    let created = v["files_created"].as_array().unwrap();
+    assert_eq!(created.len(), 5);
+    assert!(created.iter().any(|p| p == "docs/arrows/index.yaml"));
+}
+
+#[test]
+fn json_init_root_is_absolute() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("proj")).unwrap();
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--json", "--root", "./proj", "init"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v = json_stdout(&out);
+    let root = std::path::PathBuf::from(v["root"].as_str().unwrap());
+    assert!(
+        root.is_absolute(),
+        "root is not absolute: {}",
+        root.display()
+    );
+    assert_eq!(root, fs::canonicalize(dir.path().join("proj")).unwrap());
+}
+
+#[test]
+fn json_init_fails_if_project_already_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--root", root, "init"])
+        .assert()
+        .success();
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--json", "--root", root, "init"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        out.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = json_stdout(&out);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already exists")
+    );
+}

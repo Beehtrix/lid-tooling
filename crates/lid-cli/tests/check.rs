@@ -326,6 +326,23 @@ fn check_json_output_parses_and_carries_summary() {
 }
 
 #[test]
+fn json_usage_error_is_json() {
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .args(["--json", "check", "--bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        out.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["error"]["message"].as_str().unwrap().contains("--bogus"));
+}
+
+#[test]
 fn check_exits_two_when_no_lid_repo_present() {
     let dir = tempfile::tempdir().unwrap();
 
