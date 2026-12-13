@@ -207,11 +207,18 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
         .build()
     {
         // A directory the walk cannot read may hold results; leaving them out
-        // would hide their failures.
-        let entry = entry.map_err(|e| JunitError::Walk {
-            pattern: pattern.to_owned(),
-            message: e.to_string(),
-        })?;
+        // would hide their failures. A dangling symlink or a symlink loop
+        // hides nothing, so it is skipped.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if is_dangling_or_loop(&e) => continue,
+            Err(e) => {
+                return Err(JunitError::Walk {
+                    pattern: pattern.to_owned(),
+                    message: e.to_string(),
+                });
+            }
+        };
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
@@ -230,6 +237,18 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>, JunitError> {
         });
     }
     Ok(files)
+}
+
+fn is_dangling_or_loop(e: &ignore::Error) -> bool {
+    match e {
+        ignore::Error::Loop { .. } => true,
+        ignore::Error::WithPath { err, .. }
+        | ignore::Error::WithDepth { err, .. }
+        | ignore::Error::WithLineNumber { err, .. } => is_dangling_or_loop(err),
+        _ => e
+            .io_error()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound),
+    }
 }
 
 #[cfg(test)]
@@ -403,6 +422,18 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real.xml"), root.join("r/a.xml")).unwrap();
         assert_eq!(expand(root, "r/a.xml").unwrap().len(), 1);
         assert_eq!(expand(root, "r/*.xml").unwrap(), [root.join("r/a.xml")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn expand_skips_a_dangling_symlink_and_a_symlink_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("r/.venv/bin")).unwrap();
+        std::fs::write(root.join("r/a.xml"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("gone"), root.join("r/.venv/bin/python")).unwrap();
+        std::os::unix::fs::symlink(root.join("r"), root.join("r/.venv/loop")).unwrap();
+        assert_eq!(expand(root, "r/**/*.xml").unwrap(), [root.join("r/a.xml")]);
     }
 
     #[cfg(unix)]
