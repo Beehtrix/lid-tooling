@@ -1310,6 +1310,16 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ensure_within_refuses_a_new_file_under_a_link_to_a_hidden_dir() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".hidden-dir")).unwrap();
+        std::os::unix::fs::symlink(".hidden-dir", root.path().join("docs")).unwrap();
+        let err = ensure_within(root.path(), &root.path().join("docs/new.md")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
     fn update(id: &str) -> UpdateSegment {
         UpdateSegment {
             segment_id: seg(id),
@@ -1876,6 +1886,52 @@ mod tests {
             after,
             before.replace("- [ ] **AUTH-002**", "- [x] **AUTH-002**")
         );
+    }
+
+    /// Swap the specs file for a link to `hidden_rel` after discovery, so the
+    /// edit reaches `ensure_within` rather than being dropped by discovery.
+    #[cfg(unix)]
+    fn swap_specs_for_link(repo: &LidRepo, hidden_rel: &str) -> PathBuf {
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let hidden = repo.root.join(hidden_rel);
+        std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        let body = std::fs::read_to_string(&path).unwrap() + "API_KEY=TOP-SECRET\n";
+        std::fs::write(&hidden, body).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(format!("../../../{hidden_rel}"), &path).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    fn assert_refused_and_link_kept(err: &EditError, path: &Path) {
+        assert!(
+            matches!(err, EditError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied),
+            "{err:?}"
+        );
+        assert!(
+            std::fs::symlink_metadata(path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_spec_status_through_a_link_to_a_hidden_file_is_refused() {
+        let (_dir, repo) = fixture_repo();
+        let path = swap_specs_for_link(&repo, ".secret");
+        let err = set_spec_status(&repo, &spec("AUTH-002"), SpecStatus::Implemented).unwrap_err();
+        assert_refused_and_link_kept(&err, &path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_spec_status_through_a_link_into_a_hidden_dir_is_refused() {
+        let (_dir, repo) = fixture_repo();
+        let path = swap_specs_for_link(&repo, ".hidden/specs.md");
+        let err = set_spec_status(&repo, &spec("AUTH-002"), SpecStatus::Implemented).unwrap_err();
+        assert_refused_and_link_kept(&err, &path);
     }
 
     #[test]

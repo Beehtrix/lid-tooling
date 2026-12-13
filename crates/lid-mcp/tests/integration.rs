@@ -1389,25 +1389,37 @@ async fn append_through_a_design_doc_link_to_a_hidden_file_is_refused() {
     }
 }
 
+/// The specs file is a regular file when the project is discovered and is
+/// swapped for a link to `.secret` before the write, so the edit reaches
+/// `ensure_within` instead of being dropped by discovery's own filter.
 #[cfg(unix)]
 #[tokio::test]
-async fn spec_edits_through_a_link_to_a_hidden_file_reveal_nothing() {
+async fn spec_edits_on_a_file_swapped_for_a_link_to_a_hidden_file_reveal_nothing() {
     let dir = tempfile::tempdir().unwrap();
     make_repo(dir.path());
     let root = dir.path().to_string_lossy().into_owned();
-    std::fs::write(
+    let specs = dir.path().join("docs/intent/auth/more-specs.md");
+    let body = "- [ ] **AUTH-009**: placeholder.\n";
+    fs::write(&specs, body).unwrap();
+    let repo = lid_core::LidRepo::discover(dir.path()).unwrap();
+
+    fs::write(
         dir.path().join(".secret"),
-        "- [ ] **AUTH-009**: placeholder.\nAPI_KEY=TOP-SECRET\n",
+        format!("{body}API_KEY=TOP-SECRET\n"),
     )
     .unwrap();
-    std::os::unix::fs::symlink(
-        "../../../.secret",
-        dir.path().join("docs/intent/auth/more-specs.md"),
-    )
-    .unwrap();
-    let registry = RepoRegistry::new();
-    let _ = tools::write_spec::lid_update_spec_text(
-        &registry,
+    fs::remove_file(&specs).unwrap();
+    std::os::unix::fs::symlink("../../../.secret", &specs).unwrap();
+
+    let id = lid_core::SpecId::parse("AUTH-009").unwrap();
+    let err = lid_core::edit::set_spec_status(&repo, &id, lid_core::model::SpecStatus::Implemented)
+        .unwrap_err();
+    assert!(
+        matches!(&err, lid_core::edit::EditError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied),
+        "{err:?}"
+    );
+    let update = tools::write_spec::lid_update_spec_text(
+        &RepoRegistry::new(),
         tools::write_spec::UpdateSpecTextInput {
             project_root: root.clone(),
             spec_id: "AUTH-009".to_owned(),
@@ -1415,8 +1427,9 @@ async fn spec_edits_through_a_link_to_a_hidden_file_reveal_nothing() {
         },
     )
     .await;
+    assert!(update.is_err(), "{update:?}");
     assert!(
-        std::fs::symlink_metadata(dir.path().join("docs/intent/auth/more-specs.md"))
+        fs::symlink_metadata(&specs)
             .unwrap()
             .file_type()
             .is_symlink(),

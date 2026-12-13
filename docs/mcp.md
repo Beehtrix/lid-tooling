@@ -97,7 +97,7 @@ The write tools (`lid_add_segment`, `lid_update_segment`, `lid_add_spec`, `lid_u
 ### File safety
 
 - `lid_read_file` and `lid_get_decision` take a `path` relative to the project root. Absolute paths and `..` are refused, as is any path through a hidden file or directory (`.env`, `.git/config`), and a path that resolves outside the root through a symlink.
-- Every write checks its target first and refuses one that resolves outside the root, so a write does not follow a symlink that leads out of the project.
+- Every write checks its target first and refuses one that resolves outside the root, or to a hidden file or a path under a hidden directory (a design doc or specs file that is a link to `.env`), so a write does not follow a symlink out of the project or turn a hidden file into a visible copy.
 
 ### Project
 
