@@ -41,7 +41,7 @@ suite('navigation', () => {
         assert.match(text, /charge the card/);
     });
 
-    test('hover on an unknown ID says it is unknown, not nothing', async () => {
+    test('hover on an unknown ID does not show another spec\'s text', async () => {
         const doc = (await open('src/auth.ts')).document;
         const pos = positionOf(doc, 'AUTH-999').translate(0, 2);
         const h = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', doc.uri, pos);

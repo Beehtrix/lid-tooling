@@ -5,6 +5,7 @@
 
 import * as assert from 'assert';
 import * as cp from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 
 import * as vscode from 'vscode';
@@ -53,13 +54,17 @@ suite('initialize project', () => {
     });
 
     test('the scaffolded project passes `lidc check` structurally', function () {
-        const lidc = path.join(path.dirname(process.env.LID_LSP_PATH ?? ''), 'lidc');
-        if (!process.env.LID_LSP_PATH) {
+        // .vscode-test.mjs always sets LID_LSP_PATH; lidc sits beside lid-lsp
+        // only when lid-cli was built too.
+        const lidc = path.join(path.dirname(process.env.LID_LSP_PATH ?? ''), process.platform === 'win32' ? 'lidc.exe' : 'lidc');
+        if (!process.env.LID_LSP_PATH || !fs.existsSync(lidc)) {
             this.skip();
         }
         const r = cp.spawnSync(lidc, ['check', '--json', '--only', 'schema,orphan,reference-coherence', '--root', workspaceRoot()], {
             encoding: 'utf8',
         });
+        assert.ifError(r.error);
+        assert.ok(r.stdout, `lidc check printed nothing (exit ${r.status}): ${r.stderr}`);
         const report = JSON.parse(r.stdout);
         assert.deepStrictEqual(report.findings, [], r.stdout);
     });

@@ -18,7 +18,7 @@ export function uri(rel: string): vscode.Uri {
     return vscode.Uri.file(path.join(workspaceRoot(), rel));
 }
 
-/** Activate the extension and wait until the language server is up. */
+/** Activate the extension. Resolves once the server start was attempted, even if it failed. */
 export async function activateExtension(): Promise<void> {
     const ext = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(ext, `extension ${EXTENSION_ID} must be installed`);
