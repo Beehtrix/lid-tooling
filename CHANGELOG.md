@@ -51,7 +51,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   and reports, as `lost-links` warnings, specs that were `[x]` and cited there but are now `[ ]`, `[D]` or deleted
   and cited by nothing, so flipping a marker or deleting a spec with its citations no longer silences the checks.
   The revision is read with `git archive`; the repository is not changed.
-- Two opt-in checks, which run only when named in `--only`, the `checks` parameter or `settings.checks`:
+- Two opt-in checks, which run only when named in `--only`, the `checks` parameter, `settings.checks` or
+  `settings.enable`:
   `ears-lint` reports a spec line that is not in an EARS form, states more than one `shall`, or uses a term listed in
   the new `settings.ears_lint.imprecise_terms`; `code-coverage` reports an `[x]` spec that no code cites (a test
   citation alone does not count). Checks that are not opt-in run by default, as before.
@@ -63,8 +64,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `coverage` findings, the quick fixes `lid-lsp` offers, and write them with `--apply` / `apply: true`.
 - `lidc check --baseline FILE` reports and gates on only the findings a baseline does not record, and
   `--write-baseline FILE` records the current ones, so a project with existing findings can turn the gate on and
-  fix them over time. A finding that moves to another line, or whose message is reworded, stays baselined. `lid_check` takes the same file as
-  `baseline`.
+  fix them over time. A finding that moves to another line, or whose message is reworded (except an `ears-lint` one),
+  stays baselined. `lid_check` takes the same file as `baseline`.
 
 ### Changed
 
@@ -93,6 +94,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   segment.
 - The Intent Navigator page in the VS Code, IntelliJ and Orca releases no longer sets the `window.cy` and
   `window.__lidCy` globals; only the build the real-IDE UI suites drive (`LID_NAVIGATOR_TEST_HOOKS=1`) has them.
+- lid-core no longer exports `derive_prefix`, `reference_section`, `frontmatter_value`, `render_spec_line_as`,
+  `scan_path_with`, `find_citation_lists_in_line`, `find_citation_lists_in_source_line`,
+  `find_citations_in_source_line`, `git::project_at`, `stamp::test_block` or `stamp::normalize_block`: no other crate
+  used them; use `scan_path`, `find_citations_in_text` and `find_citation_lists_in_source_text`.
 
 ### Fixed
 
@@ -138,6 +143,140 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 - IntelliJ: changing `lid.serverPath` restarts the server even when no file is open, instead of leaving the project
   without one until a file was opened. **Initialize LID Project** starts the
   server and shows the status bar widget, which before needed the project to be reopened.
+- A spec on the first line of a specs file saved with a UTF-8 byte-order mark is now seen by everything that reads the
+  file's text, not only by discovery: `lid_update_spec_status`, `lid_update_spec_text`, `lidc fix --apply` and the
+  Navigator no longer report it missing (and keep the mark when they rewrite the line), and lid-lsp's rename, hover,
+  references, diagnostics, code lenses, symbols, highlighting and quick fixes include it.
+- VS Code's "LID: Initialize Project" keeps an existing specs file, design doc or arrow doc, as `lidc init` does,
+  instead of overwriting it, says which files it kept, and writes `index.yaml` last.
+- VS Code: the rule that highlights `@spec` in Rust and C# `//` comments now applies only to Rust and C#, and only
+  outside strings and block comments. A `//` inside `/* … */` (a URL, say) no longer leaves the block comment
+  unclosed, and Python's `//` operator is no longer coloured as a comment.
+- The "Add ID" quick fix is no longer offered again (appending a duplicate line) after it was applied to a specs file
+  that is open and not yet saved.
+- A line of code that starts with `*` (a dereference such as `*s = "@spec X-1"`) is no longer read as a block-comment
+  line, so a `@spec` in a string on it is not a citation.
+- Code after the `*/` that ends a block comment, whether the comment spans lines or closes on the same line, is no
+  longer read as comment, so a `@spec` mention in a string there is not a citation.
+- A line with many `/* */` comments no longer crashes lidc or the language server with a stack overflow.
+- `@spec` citations after a shell or PowerShell string with a backslash (`'C:\'`, `\"`), a PowerShell backtick escape,
+  or a SQL string ending in `\` are no longer missed.
+- A Clojure `\"` character literal no longer opens a string that hides the citations after it.
+- Rust C raw strings (`cr"…"`, `cr#"…"#`) are now treated as string literals, so an `@spec` inside one is no longer
+  cited.
+- A `@spec` line inside a multi-line C# verbatim string (`@"…"`) or C/C++ raw string (`R"(…)"`) is no longer read as a
+  citation, and a lone backtick in Java, Kotlin, Scala, Swift, C# or C/C++ no longer hides the citations after it.
+- A JSX/TSX closing tag (`<b>x</b>`) no longer hides a `// @spec` or `{/* @spec */}` comment after it on the same
+  line.
+- A nested template literal inside a `${…}` that spans lines no longer hides every later citation in a
+  JavaScript/TypeScript file.
+- Prefixed Python docstrings (`r"""`, `u"""`, `f"""`) keep their `# @spec` lines as citations, like plain docstrings.
+- A stray unclosed code fence or `<!--` no longer exposes the example spec lines in later, properly closed code blocks
+  and comments.
+- A Markdown file with many unclosed `<!--` or code-fence lines no longer takes quadratic time to parse.
+- Editor rename, find-references and hover no longer act on example spec lines inside code fences or HTML comments.
+- Arrow-doc reference paths written with a Markdown escape or entity (`docs/my\_file.md`, `&amp;`) are now clickable
+  links in the editor.
+- A references-table cell's code span with a space in it (`GET /health`) is no longer read as a path, so
+  reference-coherence stops reporting it missing.
+- Tabled `Tests`/`Code` rows also declare which files count as tests and code.
+- A backtick-form spec line with a bad marker or a lower-case ID (``- `[X]` **AUTH-001**: ``) is now reported as a
+  malformed spec instead of silently ignored.
+- `index.yaml` with a tagged status or taxonomy value (`status: !x OK`) or `taxonomy: ~` loads again, the tagged
+  entries reported as repairs instead of refusing the whole index.
+- An index.yaml whose `schema_version:` has no value now gets the hint on how LID indexes start, not just serde's raw
+  message.
+- An unknown `settings` key in index.yaml (such as `fail-on` for `fail_on`) is now reported as a schema finding
+  instead of being silently ignored, and a wrong-shaped value (such as `checks: coverage`) is ignored and reported
+  instead of stopping the project from loading. Problems in the `settings` block are reported even when
+  `settings.checks` leaves the `schema` check out.
+- The misplaced-ears warning for a spec line in the root high-level design now names where the requirement belongs
+  instead of printing a literal `{node}` placeholder.
+- `lidc check --baseline` and `lid_check` no longer count the entries of checks that did not run (left out by
+  `--only`/`checks`, or lost-links/proven-coverage without `--base`/`--results`) as resolved, so the "shrink it" hint
+  no longer drops findings that return on the next full run.
+- A baseline no longer counts a new `ears-lint` finding as recorded just because another finding about the same spec
+  was recorded; rewording an `ears-lint` message makes its finding new.
+- `lidc check`'s "run `lidc check --write-baseline …` to shrink it" hint names the project's settings.baseline by its
+  full path again, so following it from another directory rewrites the real baseline.
+- Finding messages and baseline keys no longer lose part of a path that merely contains the project root, such as
+  `/backup/repo/x.md` for root `/repo`.
+- `lidc --json check --write-baseline` no longer panics on a baseline path that is not UTF-8.
+- `lidc check --base` and `lid_check`'s base read the revision's files as committed: `export-ignore` no longer drops
+  tests (or whole docs) from the base, which hid lost links, and `export-subst` no longer rewrites file contents.
+- `lidc check --base` now honours `.gitignore` at the base revision, including `.gitignore`/`.ignore` files above the
+  project, as discovery does at HEAD; git-ignored citations no longer produce false lost-links findings.
+- `--results` globs now work with a `./` prefix, under a directory whose name holds glob characters, and through
+  symbolic links, and `--results` / `settings.results` patterns no longer fail on a dangling symlink or a symlink loop
+  under the searched folder; a directory the search cannot read is an error instead of silently giving fewer reports.
+- `proven-coverage` matches a classname that names a class inside the test file (a nested Java class such as
+  `AuthTest$Inner`, a pytest test class such as `tests.test_auth.TestLogin`) and an empty `file` attribute falls back
+  to the classname, so those failing tests are errors instead of being dropped or reported as missing.
+- `proven-coverage` reports a cited test's failure when a passing test of the same name sits in another
+  `describe`/module, and joins a trailing `// @spec` on a one-line test to that test rather than the next one.
+- `lidc stamp` / staleness: a test block no longer ends early at a nested block's closer, a multi-line signature or
+  attribute, or an `@spec` inside a string, so edits there are now noticed; stamps recorded before this may report
+  stale once and need a re-stamp.
+- `lidc impact` and `lid_impact` read relative paths as root-relative even when run from a subdirectory, and report a
+  path that climbs out of the root as unmapped instead of mapping it to a file in the repo.
+- In schema_version 1 projects, `lidc impact` and `lid_impact` again map a `<segment>-specs.md` or
+  `<segment>-design.md` file, and an unlisted `docs/specs/<seg>.md` or `docs/llds/<seg>.md`, to its segment by name
+  when its arrow doc does not list it, as the write commands do, and a bare listed path ends at its first space
+  (`docs/specs/login.md see the flow`).
+- `lidc init` keeps every description in one column for segment names longer than 12 characters.
+- A failed `lidc init` no longer leaves `docs/arrows/index.yaml` behind, so it can be retried like `lid_init`.
+- `lidc init` and `lid_init` keep an existing `CLAUDE.md`, `AGENTS.md` or arrow doc that is a dangling symlink instead
+  of failing on every run.
+- `lidc init` and `lid_init` now blame the segment, not `--spec-prefix`, when a segment such as `a--b` gives an
+  invalid default spec prefix.
+- `lidc --json` now reports command-line usage errors (unknown flag or subcommand, missing value) as `{"error":
+  {"message": …}}` on stdout, exit 2, like other errors.
+- `lidc --json init` reports `root` as the canonical absolute path, as `lid_init` does, instead of the `--root` value
+  as typed.
+- `lidc fix --json` reports fix paths with `/` separators on Windows too, as `lid_fix` does.
+- `lidc add` and `lid_add_spec` write the new spec in the backtick form (``- `[ ]` **ID**: ``) when the specs file
+  uses it.
+- `lid_add_spec` with a section now places the new spec after the section's last backtick-form spec, and ignores
+  headings and spec lines inside code fences and HTML comments instead of writing into a code block.
+- `lid_add_spec` rejecting an ID that belongs to another specs file now names that file and its prefix, instead of
+  claiming the ID does not start with it.
+- `lid_add_spec` now raises the `next:` mark in a specs file that starts with a byte-order mark, and refuses (writing
+  nothing) when `next:` is not a whole number instead of overwriting it with a lower one.
+- `lid_add_spec` on a schema-1 project adds to the segment's flat spec file (`docs/specs/<segment>.md` or the one its
+  arrow doc lists), and refuses rather than writing an unread `docs/intent/` file when the segment has none;
+  `lid_append_to_design_doc` appends to a schema-1 segment's `docs/llds/` design doc instead of refusing.
+- lid_next_spec_id on a registered segment with no specs file now says "segment '<id>' has no specs file" instead of
+  "segment not found".
+- MCP: `lid_update_segment` with `children` now sets each new child's `parent` (detaching it from its old parent),
+  clears `parent` on removed children, and refuses an unknown child, the segment itself, or a child that is also the
+  parent; with `parent` it keeps the old and new parent's `children` in step and refuses a `parent` that is not a
+  segment.
+- The LSP "Add ID" quick fix now raises the specs file's `next:` mark like `lid_add_spec`, so an ID it adds is not
+  offered again after deletion.
+- lid-lsp next-ID completion now also triggers after the backticked markers `` - `[ ]` ** ``, `` - `[x]` ** ``
+  and `` - `[D]` ** ``, and uses the design doc's `prefix:` when the specs file declares none, as lidc does.
+- lid-lsp next-ID and arrow-doc section completions now work when the editor opens the project through a symlinked
+  path, such as /tmp on macOS.
+- Diagnostics in open files respect `settings.checks`, `settings.enable` and the baseline, and carry the same message
+  and `Fix:` text as closed files.
+- Open Markdown docs no longer show `reverse-orphan` errors for `@spec` examples in prose, matching `lidc check`.
+- The language server no longer reports reverse-orphan errors for citations in files `lidc check` does not scan: files
+  of a nested LID project (a test fixture with its own docs/arrows/index.yaml), and open hidden or ignored files.
+- lid-lsp: a first `@spec` citation typed into a saved test file now shows staleness before saving, and an unsaved
+  file in an ignored folder or nested project no longer makes a spec stale, including one ignored by a `.gitignore`
+  above the project folder, `.git/info/exclude` or the global excludes, as lidc does.
+- lid-lsp: an edit made while a reload was running no longer republishes diagnostics from the repo the reload replaced
+  or dropped.
+- lid-lsp no longer reloads the project when a JSON file it does not read changes (build output, hidden editor
+  settings).
+- VS Code and IntelliJ now open JSON files with lid-lsp, so `"spec_ids"` entries in eval files get hover, go to
+  definition, diagnostics, the add-spec quick fix and highlighting.
+- Intent Navigator: the graph re-fits when the panel is resized until you pan or zoom (Orca sized its panel after
+  drawing, which left the graph off-screen), and the toolbar wraps instead of clipping its controls in a narrow panel.
+- Intent Navigator: resizing the panel no longer throws away the view after you jump to a linked segment from the side
+  panel.
+- scripts/hunt.sh reports a layer that failed to build or run as "FAILED TO RUN" instead of an empty section, and
+  exits non-zero.
 
 ## [0.5.0]
 
@@ -182,8 +321,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 - `lid_next_spec_id` requires the segment to be registered in `index.yaml`.
 - An `index.yaml` with a bad value still loads. An unknown or missing segment `status` is read as `UNMAPPED` and a
   malformed `taxonomy` cluster is dropped; each is reported as a `schema` error, so the rest of the project is still
-  checked on every surface. Only structural errors (YAML that does not parse, a field of the wrong shape, an
-  unsupported `schema_version`) stop the load, and they keep their line number.
+  checked on every surface. Only structural errors (YAML that does not parse, a field of the wrong shape, a segment
+  ID that is not kebab-case, an unsupported `schema_version`) stop the load, and they keep their line number.
 - `lld-decisions` reports a `## Decisions & Alternatives` table with only its header row, as `lidc init` scaffolds
   it, as an info instead of a warning, so a fresh project passes `lidc check --fail-on warning`.
 - `lidc --json init` prints the same shape as `lid_init`, and `lidc --json` prints errors as a JSON object on stdout
@@ -221,10 +360,12 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 ### Changed
 
 - `install.sh` and `install.ps1` check each binary against the `.sha256` file
-  published beside it in the release, and stop before installing anything on a
-  mismatch, a missing checksum file, or (for `install.sh`) when neither
-  `sha256sum` nor `shasum` is available. `install.ps1` now downloads to a
-  temporary folder, so a failed download no longer replaces a working `lidc.exe`.
+  published beside it in the release, and verify and install one binary at a
+  time: a mismatch, a missing checksum file, or (for `install.sh`) neither
+  `sha256sum` nor `shasum` being available stops before that binary is
+  installed, but binaries installed earlier in the same run stay. `install.ps1`
+  now downloads to a temporary folder, so a failed download no longer replaces a
+  working `lidc.exe`.
 
 ### Fixed
 
@@ -260,6 +401,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   server restarted, and the write tools could not find specs added by hand. A
   project that no longer loads is now reported as an error, not answered from
   the last good copy.
+- IntelliJ: the plugin finds its bundled `lid-lsp` on Linux arm64 and in the
+  per-platform zips attached to the GitHub release. On Linux arm64 it picked the
+  x86_64 binary, which cannot run there, and the release zips bundled the binary
+  under a name it never looked for, so it fell back to `lid-lsp` on `PATH`.
 
 ## [0.4.0]
 
@@ -564,9 +709,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `OBSOLETE` segment used to open in edit mode as `UNMAPPED`, and could be
   saved as such.
 - VS Code: `@spec` citations in Rust and C# `//` comments are highlighted.
-- VS Code: **LID: Initialize Project** writes the same scaffold as `lidc init`:
-  `docs/intent/<seg>/<seg>-specs.md` and `-design.md`, with the arrow doc's
-  References pointing at them.
+- VS Code: **LID: Initialize Project** writes the intent files `lidc init`
+  does: `docs/intent/<seg>/<seg>-specs.md` and `-design.md`, with the arrow
+  doc's References pointing at them. Unlike `lidc init`, it does not write
+  `AGENTS.md` or `CLAUDE.md`.
 - IntelliJ: citations are highlighted in files the IDE opens as TextMate or
   plain text, and in C#, C/C++, Ruby and ECMAScript files. This covers Rust,
   Go, Python and similar in IntelliJ IDEA Community, where highlighting was
@@ -601,7 +747,7 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   discovery for `index.yaml`, hide a spec file's frontmatter (and its
   declared `prefix:`) or its first-line spec, and blank a decision doc's title.
 - Findings tied to individual citations (`reverse-orphan`, `decisions-structure`)
-  and MCP `lid_find_refs` / LSP references results now come out in
+  and MCP `lid_find_spec_references` / LSP references results now come out in
   `(file, line)` order, so `lidc check --json` output no longer depends on the
   filesystem's directory-walk order.
 - `spec-status-counts` and the editor's `spec-status` / `coverage` diagnostics
