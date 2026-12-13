@@ -42,7 +42,7 @@ class LidConfigurable : Configurable {
             if (isLidProject(project)) {
                 startLidServer(project, restart = true)
             } else {
-                // Stop without disabling (stop's default), in case it ran before the project stopped being one.
+                // Stop without disabling (unlike stop's default), in case it ran before the project stopped being one.
                 LanguageServerManager.getInstance(project).stop(
                     LidLanguageServerFactory.SERVER_ID,
                     LanguageServerManager.StopOptions().setWillDisable(false),
