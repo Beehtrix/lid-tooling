@@ -317,6 +317,77 @@ fn impact_in_a_schema_1_project_finds_segments_through_arrow_docs() {
     );
 }
 
+/// A schema-1 project whose `auth` arrow doc lists nothing: its suffixed
+/// specs file and design doc still belong to it by file name.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_maps_an_unlisted_suffixed_specs_file_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+    );
+    write(root, "docs/arrows/auth.md", "# auth\n");
+    write(
+        root,
+        "docs/specs/auth-specs.md",
+        "# auth\n\n- [x] **AUTH-001**: The system shall log in.\n",
+    );
+    write(root, "docs/llds/auth-design.md", "# Auth design\n");
+    write(root, "src/login.rs", "// @spec AUTH-001\nfn login() {}\n");
+    let repo = LidRepo::discover(root).unwrap();
+    assert!(repo.segment_spec_file("auth").is_some());
+    for file in [
+        "docs/specs/auth-specs.md",
+        "docs/llds/auth-design.md",
+        "src/login.rs",
+    ] {
+        let imp = repo.impact(&[PathBuf::from(file)], false);
+        assert_eq!(
+            imp.segments
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["auth"],
+            "{file}"
+        );
+    }
+}
+
+/// A note after a bare listed path ends at the path's first space.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_reads_a_bare_listed_path_up_to_its_first_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+    );
+    write(
+        root,
+        "docs/arrows/auth.md",
+        "# auth\n\n## References\n\n### EARS\n- docs/specs/login.md see the flow\n",
+    );
+    write(
+        root,
+        "docs/specs/login.md",
+        "# login\n\n- [x] **AUTH-001**: The system shall log in.\n",
+    );
+    let repo = LidRepo::discover(root).unwrap();
+    let imp = repo.impact(&[PathBuf::from("docs/specs/login.md")], false);
+    assert_eq!(
+        imp.segments
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["auth"]
+    );
+}
+
 #[test]
 fn impact_keeps_a_path_that_escapes_the_root_unmapped() {
     let (_d, repo) = project();

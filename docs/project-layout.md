@@ -250,7 +250,7 @@ Password login and session management.
 ```
 
 - Each `###` subsection is named by its first word, which must be exactly `HLD`, `LLD`, `EARS`, `Tests` or `Code`. Text after the first word is a description, so `### Tests / Evals` is a `Tests` section. A heading that also names a second section (`### LLD and EARS`) counts as neither, and so does an unrecognised heading; both are reported by `arrow-doc-structure`.
-- A bullet is a path if it contains `/` or has a known file extension (`md`, `yaml`, `yml`, `rs`, `ts`, `tsx`, `py`, `go`, `java`, `scala`). When the bullet has a code span, the first code span is the path; otherwise the text before the first `§`, `—` or `;`, up to its first space, so a note after a bare path (`docs/high-level-design.md (System Design)`) is not part of it. Other bullets are prose and are ignored.
+- A bullet is a path if it contains `/` or has a known file extension (`md`, `yaml`, `yml`, `rs`, `ts`, `tsx`, `py`, `go`, `java`, `scala`). When the bullet has a code span, the first code span is the path; otherwise the text before the first `§`, `—`, `–` or `;`, up to its first space, so a note after a bare path (`docs/high-level-design.md (System Design)`) is not part of it. Other bullets are prose and are ignored.
 - Paths are relative to the project root.
 - `path.md §Section` points at a section of a document. Only the path is checked to exist.
 - Bullets under `### Tests` and `### Code` also decide [which files count as tests and code](#which-files-count-as-tests-and-code).

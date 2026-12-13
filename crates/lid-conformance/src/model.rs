@@ -244,12 +244,12 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
         ) else {
             continue;
         };
-        // The first code span, else the text before `§`, `—` or `;`, less a
-        // note after the path (`docs/x.md (the design)`).
+        // The first code span, else the text before `§`, `—`, `–` or `;`,
+        // less a note after the path (`docs/x.md (the design)`).
         let path = match bullet.split('`').nth(1) {
             Some(span) if bullet.contains('`') => span.trim(),
             _ => bullet
-                .split(['§', '—', ';'])
+                .split(['§', '—', '–', ';'])
                 .next()
                 .unwrap_or_default()
                 .split_whitespace()
@@ -881,14 +881,18 @@ impl Model {
     /// The segment a `<seg>-specs.md` / `<seg>-design.md` file belongs to,
     /// by file name, when that segment is registered.
     fn segment_of(&self, rel: &str, suffix: &str) -> Option<String> {
-        if self.schema == 1 {
-            // cli.md §lidc impact: a specs or design doc touches its segment,
-            // which in the flat layout is the one whose arrow doc lists it.
-            return self
-                .listed
-                .iter()
-                .find(|(_, files)| files.iter().any(|f| f == rel))
-                .map(|(seg, _)| seg.clone());
+        // cli.md §lidc impact: a specs or design doc touches its segment,
+        // which in the flat layout is first the one whose arrow doc lists it.
+        let listing = (self.schema == 1)
+            .then(|| {
+                self.listed
+                    .iter()
+                    .find(|(_, files)| files.iter().any(|f| f == rel))
+                    .map(|(seg, _)| seg.clone())
+            })
+            .flatten();
+        if listing.is_some() {
+            return listing;
         }
         let name = Path::new(rel).file_name()?.to_str()?;
         let seg = name.strip_suffix(suffix)?;

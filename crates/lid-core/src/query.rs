@@ -184,11 +184,24 @@ impl LidRepo {
         Ok((id, file))
     }
 
-    /// The registered segment a specs file or design doc belongs to: in the
-    /// `docs/intent/` tree, by its `<segment>-specs.md` or `<segment>-design.md`
-    /// file name; in the flat layout, the segment whose arrow doc lists it
-    /// under `### EARS` or `### LLD`.
+    /// The registered segment a specs file or design doc belongs to: by its
+    /// `<segment>-specs.md` or `<segment>-design.md` file name, and in the
+    /// flat layout first the segment whose arrow doc lists it under `### EARS`
+    /// or `### LLD`.
     fn segment_of_intent_file(&self, path: &Path, suffix: &str) -> Option<SegmentId> {
+        self.segment_listing(path).or_else(|| {
+            let stem = path.file_name()?.to_str()?.strip_suffix(suffix)?;
+            self.index
+                .arrows
+                .keys()
+                .find(|id| id.as_ref() == stem)
+                .cloned()
+        })
+    }
+
+    /// In the flat layout, the segment whose arrow doc lists `path` under
+    /// `### EARS` or `### LLD`.
+    fn segment_listing(&self, path: &Path) -> Option<SegmentId> {
         if self.layout() == crate::repo::Layout::Flat {
             let file = self.absolute(path);
             let arrows = self.root.join("docs").join("arrows");
@@ -207,12 +220,7 @@ impl LidRepo {
                     .then(|| id.clone())
             });
         }
-        let stem = path.file_name()?.to_str()?.strip_suffix(suffix)?;
-        self.index
-            .arrows
-            .keys()
-            .find(|id| id.as_ref() == stem)
-            .cloned()
+        None
     }
 
     /// The segments whose specs file defines `id`.

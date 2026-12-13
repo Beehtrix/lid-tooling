@@ -45,7 +45,7 @@ fn model_and_core_agree_on_a_schema_1_project() {
     write(
         root,
         "docs/arrows/auth.md",
-        "# auth\n\n## References\n\n### LLD\n- docs/llds/auth.md (the design)\n\n### EARS\n- docs/specs/auth.md\n- `docs/extra/extra-specs.md` — listed only here\n",
+        "# auth\n\n## References\n\n### LLD\n- docs/llds/auth.md (the design)\n\n### EARS\n- docs/specs/auth.md\n- `docs/extra/extra-specs.md` — listed only here\n\n## Notes\n\n### EARS\n- docs/notes/outside.md\n",
     );
     write(
         root,
@@ -72,6 +72,16 @@ fn model_and_core_agree_on_a_schema_1_project() {
         root,
         "docs/specs/README.md",
         "- [x] **AUTH-009**: not a spec file\n",
+    );
+    write(
+        root,
+        "docs/llds/readme.md",
+        "# not a design doc in any case\n",
+    );
+    write(
+        root,
+        "docs/notes/outside.md",
+        "- [x] **AUTH-007**: listed outside References\n",
     );
     write(
         root,

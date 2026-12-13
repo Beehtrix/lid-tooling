@@ -918,15 +918,17 @@ pub fn arrow_ref_path(raw: &str) -> Option<&str> {
     let candidate = if let Some(span) = extract_first_code_span(trimmed) {
         span.trim()
     } else {
-        // A note after the path: `§ …`, `— …`, `; …`, ` (12 specs)`, ` - …`.
-        let stop = ["§", "—", "–", ";", " (", " - "]
+        // A note after the path: `§ …`, `— …`, `; …`, or anything after
+        // its first space (` (12 specs)`, ` - …`, ` see the flow`).
+        let stop = ["§", "—", "–", ";"]
             .iter()
             .filter_map(|c| trimmed.find(c))
-            .min();
-        match stop {
-            Some(i) => trimmed[..i].trim(),
-            None => trimmed,
-        }
+            .min()
+            .unwrap_or(trimmed.len());
+        trimmed[..stop]
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
     };
     looks_like_path(candidate).then_some(candidate)
 }
@@ -1333,6 +1335,8 @@ mod tests {
             arrow_ref_path("docs/llds/chat.md - created 2026-03-14"),
             Some("docs/llds/chat.md")
         );
+        assert_eq!(arrow_ref_path("docs/x.md see the flow"), Some("docs/x.md"));
+        assert_eq!(arrow_ref_path("docs/x.md–note"), Some("docs/x.md"));
     }
 
     #[test]
