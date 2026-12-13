@@ -64,7 +64,7 @@ The Navigator gets its graph from `lid-lsp` and sends every edit to it, so it ne
 - `docs/intent/<segment>/<segment>-specs.md`, with `prefix:` set to the segment name in upper case;
 - `docs/intent/<segment>/<segment>-design.md`.
 
-It writes these files itself and does not need `lidc`. Unlike [`lidc init`](cli.md), it does not create `AGENTS.md` or `CLAUDE.md`. It refuses when `docs/arrows/index.yaml` already exists. When it is done it offers to open the Navigator.
+An intent file or arrow doc that already exists is kept, and the closing message lists it. It writes these files itself and does not need `lidc`. Unlike [`lidc init`](cli.md), it does not create `AGENTS.md` or `CLAUDE.md`. It refuses when `docs/arrows/index.yaml` already exists. When it is done it offers to open the Navigator.
 
 ## Settings
 
