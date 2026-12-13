@@ -105,6 +105,8 @@ struct Session {
     notifications: RefCell<Vec<Value>>,
     /// Responses that arrived while waiting for something else.
     responses: RefCell<HashMap<u64, Value>>,
+    /// Requests from the server to the client, in order.
+    server_requests: RefCell<Vec<Value>>,
     init: Value,
 }
 
@@ -112,13 +114,22 @@ impl Session {
     /// Start with `root` as the workspace and wait for the startup
     /// `lid/graphChanged`, so later waits see only newer ones.
     fn start(root: &Path) -> Self {
-        let s = Self::start_at(Some(root));
+        Self::start_with(root, &json!({}))
+    }
+
+    /// [`Session::start`] with these client `capabilities`.
+    fn start_with(root: &Path, capabilities: &Value) -> Self {
+        let s = Self::start_at_with(Some(root), capabilities);
         s.wait_graph_changed(0);
         s
     }
 
     /// Start with an optional workspace root, without waiting.
     fn start_at(root: Option<&Path>) -> Self {
+        Self::start_at_with(root, &json!({}))
+    }
+
+    fn start_at_with(root: Option<&Path>, capabilities: &Value) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_lid-lsp"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -142,11 +153,12 @@ impl Session {
             next_id: RefCell::new(1),
             notifications: RefCell::new(Vec::new()),
             responses: RefCell::new(HashMap::new()),
+            server_requests: RefCell::new(Vec::new()),
             init: Value::Null,
         };
         let params = root.map_or_else(
-            || json!({"capabilities": {}}),
-            |r| json!({"capabilities": {}, "rootUri": uri(r)}),
+            || json!({"capabilities": capabilities}),
+            |r| json!({"capabilities": capabilities, "rootUri": uri(r)}),
         );
         let init = s.request("initialize", &params);
         s.init = init["result"].clone();
@@ -194,13 +206,15 @@ impl Session {
         }
     }
 
-    /// File a message from the server: responses by id, `lid/graphChanged`
-    /// in order; anything else is not under test.
+    /// File a message from the server: responses by id, server requests and
+    /// `lid/graphChanged` in order; other notifications are not under test.
     fn keep(&self, msg: Value) {
         if msg.get("method").is_none() {
             if let Some(id) = msg["id"].as_u64() {
                 self.responses.borrow_mut().insert(id, msg);
             }
+        } else if msg.get("id").is_some() {
+            self.server_requests.borrow_mut().push(msg);
         } else if msg["method"] == "lid/graphChanged" {
             assert_eq!(msg["params"], json!({}));
             self.notifications.borrow_mut().push(msg);
@@ -245,6 +259,37 @@ impl Session {
 
     fn graph_changed_count(&self) -> usize {
         self.notifications.borrow().len()
+    }
+
+    /// How many server requests named `method` have arrived so far.
+    fn server_request_count(&self, method: &str) -> usize {
+        self.server_requests
+            .borrow()
+            .iter()
+            .filter(|m| m["method"] == method)
+            .count()
+    }
+
+    /// Wait for one more server request named `method` than `seen`, then
+    /// answer it with a null result.
+    fn answer_server_request(&mut self, method: &str, seen: usize) {
+        let deadline = Instant::now() + TIMEOUT;
+        while self.server_request_count(method) <= seen {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let msg = self
+                .rx
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("timeout waiting for {method}"));
+            self.keep(msg);
+        }
+        let id = self
+            .server_requests
+            .borrow()
+            .iter()
+            .rfind(|m| m["method"] == method)
+            .map(|m| m["id"].clone())
+            .unwrap();
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": null}));
     }
 }
 
@@ -392,6 +437,62 @@ fn external_write_with_watched_files_event_sends_graph_changed() {
     s.watched(&p.index());
     s.wait_graph_changed(seen);
     assert_eq!(status_of(&s.graph(), "billing"), "BROKEN");
+}
+
+const LENS_REFRESH: &str = "workspace/codeLens/refresh";
+
+#[test]
+fn code_lens_refresh_is_requested_after_reload_when_supported() {
+    let p = Project::new();
+    let mut s = Session::start_with(
+        &p.root,
+        &json!({"workspace": {"codeLens": {"refreshSupport": true}}}),
+    );
+    // Drain the refresh the startup load may have asked for.
+    s.graph();
+    let seen = s.server_request_count(LENS_REFRESH);
+    fs::write(p.index(), INDEX.replace("PARTIAL", "BROKEN")).unwrap();
+    s.watched(&p.index());
+    s.answer_server_request(LENS_REFRESH, seen);
+}
+
+#[test]
+fn code_lens_refresh_is_not_requested_without_client_support() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let seen = s.graph_changed_count();
+    fs::write(p.index(), INDEX.replace("PARTIAL", "BROKEN")).unwrap();
+    s.watched(&p.index());
+    s.wait_graph_changed(seen);
+    // A round trip after the reload, so a spawned refresh would have arrived.
+    s.graph();
+    assert_eq!(s.server_request_count(LENS_REFRESH), 0);
+}
+
+#[test]
+fn code_lens_only_for_spec_buffers() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    let text = "# auth\n\n- [ ] **AUTH-001**: The system MUST log in.\n";
+    let lenses = |s: &mut Session, name: &str| {
+        let doc = uri(&p.root.join("docs").join(name));
+        s.notify(
+            "textDocument/didOpen",
+            &json!({"textDocument": {
+                "uri": doc, "languageId": "markdown", "version": 1, "text": text,
+            }}),
+        );
+        s.request(
+            "textDocument/codeLens",
+            &json!({"textDocument": {"uri": doc}}),
+        )["result"]
+            .clone()
+    };
+    // The control: the same line in a spec file does get a lens.
+    let spec = lenses(&mut s, "auth-specs.md");
+    assert_eq!(spec.as_array().map(Vec::len), Some(1), "{spec}");
+    let notes = lenses(&mut s, "notes.md");
+    assert!(notes.is_null(), "{notes}");
 }
 
 fn node<'a>(graph: &'a Value, id: &str) -> &'a Value {
