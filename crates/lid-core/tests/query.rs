@@ -316,3 +316,45 @@ fn impact_in_a_schema_1_project_finds_segments_through_arrow_docs() {
         ["billing"]
     );
 }
+
+#[test]
+fn impact_keeps_a_path_that_escapes_the_root_unmapped() {
+    let (_d, repo) = project();
+    let imp = repo.impact(&[PathBuf::from("../src/a.rs")], false);
+    assert!(imp.files.is_empty(), "{:?}", imp.files);
+    assert!(imp.specs.is_empty());
+    assert_eq!(imp.unmapped, [PathBuf::from("../src/a.rs")]);
+}
+
+#[test]
+fn impact_follows_blocked_by_edges() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    write(
+        r,
+        "docs/arrows/index.yaml",
+        "schema_version: 2\narrows:\n  task:\n    status: MAPPED\n    detail: task/overview.md\n  audit:\n    status: MAPPED\n    detail: audit/overview.md\n    blockedBy: [task]\n  ledger:\n    status: MAPPED\n    detail: ledger/overview.md\n    blockedBy: [audit]\n",
+    );
+    for seg in ["task", "audit", "ledger"] {
+        write(
+            r,
+            &format!("docs/arrows/{seg}/overview.md"),
+            &format!("# {seg}\n"),
+        );
+    }
+    write(
+        r,
+        "docs/intent/task/task-specs.md",
+        "# task\n\n- [x] **TASK-001**: a.\n",
+    );
+    write(r, "src/a.rs", "// @spec TASK-001\n");
+    let repo = LidRepo::discover(r).unwrap();
+
+    let one = repo.impact(&[PathBuf::from("src/a.rs")], false);
+    let deps: Vec<&str> = one.dependents.iter().map(AsRef::as_ref).collect();
+    assert_eq!(deps, ["audit"], "one hop: audit is blockedBy task");
+
+    let all = repo.impact(&[PathBuf::from("src/a.rs")], true);
+    let deps: Vec<&str> = all.dependents.iter().map(AsRef::as_ref).collect();
+    assert_eq!(deps, ["audit", "ledger"]);
+}

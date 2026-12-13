@@ -81,16 +81,18 @@ impl LidRepo {
     }
 
     /// `path` relative to the root, whichever form it was stored or given in.
-    /// An absolute path outside the root is returned unchanged.
+    /// A relative `path` is root-relative, never cwd-relative. An absolute
+    /// path outside the root, or a relative one that climbs out of it, is
+    /// returned unchanged.
     #[must_use]
     pub fn relative(&self, path: &Path) -> PathBuf {
-        let canonical = path.canonicalize().ok();
-        for candidate in [Some(path), canonical.as_deref()].into_iter().flatten() {
-            if let Ok(rel) = candidate.strip_prefix(&self.root) {
-                return rel.to_path_buf();
-            }
-        }
         if path.is_absolute() {
+            let canonical = path.canonicalize().ok();
+            for candidate in [Some(path), canonical.as_deref()].into_iter().flatten() {
+                if let Ok(rel) = candidate.strip_prefix(&self.root) {
+                    return rel.to_path_buf();
+                }
+            }
             return path.to_path_buf();
         }
         // Lexically normalise `./a/../b` so it compares with stored paths.
@@ -99,7 +101,9 @@ impl LidRepo {
             match c {
                 Component::CurDir => {}
                 Component::ParentDir => {
-                    out.pop();
+                    if !out.pop() {
+                        return path.to_path_buf();
+                    }
                 }
                 other => out.push(other),
             }
