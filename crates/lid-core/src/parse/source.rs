@@ -2122,6 +2122,11 @@ mod tests {
     }
 
     #[test]
+    fn spec_ids_with_an_escaped_opening_quote_cites_nothing() {
+        assert_none(&json_ids(r#"{"say \"spec_ids": ["A-1"]}"#));
+    }
+
+    #[test]
     fn a_truncated_file_keeps_the_complete_entries() {
         assert_eq!(json_ids(r#"{"spec_ids": ["A-1", "A-"#), vec![t(0, "A-1")]);
         assert_none(&json_ids(r#"{"spec_ids": ["#));

@@ -31,6 +31,12 @@
                             languageId="yaml"
                             documentMatcher="dev.lid.intellij.LidDocumentMatcher"/>
 
+    <!-- JSON eval files cite specs through "spec_ids" arrays -->
+    <fileNamePatternMapping patterns="*.json"
+                            serverId="dev.lid.lsp"
+                            languageId="json"
+                            documentMatcher="dev.lid.intellij.LidDocumentMatcher"/>
+
     <!-- Source languages bundled with IntelliJ IDEA -->
     <languageMapping language="JAVA"
                      serverId="dev.lid.lsp"
