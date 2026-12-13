@@ -192,10 +192,15 @@ pub fn scan_path_with(root: &Path, classifier: &PathClassifier) -> Vec<SpecCitat
         let kind = classifier.classify(classify_as);
         scan_content_classified(&content, path, classify_as, kind, &mut out);
     }
-    // The walk yields entries in filesystem order, which varies by
-    // platform; a stable sort keeps same-line citations in textual order.
-    out.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
+    sort_citations(&mut out);
     out
+}
+
+/// Order citations by `(file, line)`. The walk yields entries in filesystem
+/// order, which varies by platform; the sort is stable so same-line
+/// citations keep their textual order.
+fn sort_citations(citations: &mut [SpecCitation]) {
+    citations.sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
 }
 
 /// Scan a single in-memory string and append any citations to `out`.
@@ -1742,8 +1747,9 @@ mod tests {
     fn scan_path_returns_citations_in_path_then_line_order() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        // Created in reverse of the expected order, plus a crowd of
-        // siblings so no filesystem returns them sorted by accident.
+        // Created out of the expected order. Some filesystems (APFS) walk
+        // sorted anyway, so `sort_citations_orders_by_file_then_line` is
+        // what pins the sort itself.
         let files = [
             "tests/z.rs",
             "src/b.rs",
@@ -1792,6 +1798,36 @@ mod tests {
             .flat_map(|f| [((*f).to_owned(), 1), ((*f).to_owned(), 2)])
             .collect();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn sort_citations_orders_by_file_then_line() {
+        let cite = |file: &str, line: usize, id: &str| SpecCitation {
+            id: SpecId::parse(id).unwrap(),
+            file: PathBuf::from(file),
+            line,
+            kind: CitationKind::Code,
+        };
+        let mut got = vec![
+            cite("b.rs", 1, "C-001"),
+            cite("a.rs", 2, "D-001"),
+            cite("a.rs", 1, "B-002"),
+            cite("a.rs", 1, "A-001"),
+        ];
+        sort_citations(&mut got);
+        let got: Vec<(&str, usize, &str)> = got
+            .iter()
+            .map(|c| (c.file.to_str().unwrap(), c.line, c.id.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a.rs", 1, "B-002"),
+                ("a.rs", 1, "A-001"),
+                ("a.rs", 2, "D-001"),
+                ("b.rs", 1, "C-001"),
+            ]
+        );
     }
 
     #[test]
