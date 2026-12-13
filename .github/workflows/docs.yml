@@ -40,6 +40,7 @@ jobs:
           for page in cli contributing installation intellij mcp orca project-layout vscode; do
             test -f "site/${page}/index.html"
             grep -q "url=${page}/\"" "site/${page}.html" || { echo "::error::${page}.html does not redirect to ${page}/"; exit 1; }
+            grep -qF "location.replace(\"${page}/\" + location.hash)" "site/${page}.html" || { echo "::error::${page}.html drops the #anchor"; exit 1; }
           done
       - uses: actions/upload-pages-artifact@v5
         with:
