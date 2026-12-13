@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 /// The canonical `### {Kind}` subsection names recognised under `## References`.
 ///
-/// A heading names one of these when it starts with it (see
-/// [`reference_section`]). Any other H3 heading under `## References` is
+/// A heading names one of these when it starts with it and names no
+/// other. Any other H3 heading under `## References` is
 /// collected as an `unrecognized_reference_sections` entry and surfaced by
 /// the `arrow-doc-structure` check as an `Info` finding.
 pub const KNOWN_REFERENCE_SECTIONS: &[&str] = &["HLD", "LLD", "EARS", "Tests", "Code"];
@@ -28,7 +28,7 @@ pub const KNOWN_REFERENCE_SECTIONS: &[&str] = &["HLD", "LLD", "EARS", "Tests", "
 /// `Code-review` name nothing. A heading whose later words include another
 /// known name (`Tests / Code`) is ambiguous and names nothing either.
 #[must_use]
-pub fn reference_section(heading: &str) -> Option<&'static str> {
+pub(crate) fn reference_section(heading: &str) -> Option<&'static str> {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let first_end = heading.find(|c: char| !is_word(c)).unwrap_or(heading.len());
     let section = KNOWN_REFERENCE_SECTIONS
@@ -69,7 +69,7 @@ pub struct ArrowDoc {
     pub references: ArrowReferences,
     /// H3 headings found under `## References` that name no section: their
     /// first word is not one of [`KNOWN_REFERENCE_SECTIONS`], or they name
-    /// two (see [`reference_section`]). Populated by the parser;
+    /// two. Populated by the parser;
     /// surfaced by the `arrow-doc-structure` check as `Info` findings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unrecognized_reference_sections: Vec<String>,

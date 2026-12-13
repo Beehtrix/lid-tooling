@@ -204,7 +204,7 @@ pub fn frontmatter_prefix(content: &str) -> Option<String> {
 /// The value of `key:` in `content`'s leading `---` frontmatter block, under
 /// the same rules as [`frontmatter_prefix`].
 #[must_use]
-pub fn frontmatter_value(content: &str, key: &str) -> Option<String> {
+pub(crate) fn frontmatter_value(content: &str, key: &str) -> Option<String> {
     let mut lines = super::strip_bom(content).lines();
     if lines.next()?.trim() != "---" {
         return None;
@@ -222,7 +222,7 @@ pub fn frontmatter_value(content: &str, key: &str) -> Option<String> {
 /// How to keep `content`'s `next:` frontmatter mark above the number of `id`
 /// once `id` is added: the 0-based index of the `next:` line to replace and
 /// its new text, without the line ending. `Ok(None)` when nothing changes:
-/// no mark (read as [`frontmatter_value`] reads it), a mark already above the
+/// no mark (read as [`frontmatter_prefix`] reads `prefix:`), a mark already above the
 /// number, or an ID without a numeric tail. Shared by `lid_add_spec` and the
 /// LSP quick fix so both writers raise the mark the same way.
 ///
@@ -429,7 +429,12 @@ pub fn render_spec_line(id: &SpecId, status: SpecStatus, text: &str) -> String {
 /// [`render_spec_line`], with the marker in backticks (`` - `[x]` **ID**: ``)
 /// when `backticks`, so a rewrite keeps the form the file uses.
 #[must_use]
-pub fn render_spec_line_as(id: &SpecId, status: SpecStatus, text: &str, backticks: bool) -> String {
+pub(crate) fn render_spec_line_as(
+    id: &SpecId,
+    status: SpecStatus,
+    text: &str,
+    backticks: bool,
+) -> String {
     let marker = format!("[{}]", status_marker(status));
     let marker = if backticks {
         format!("`{marker}`")
@@ -678,7 +683,7 @@ pub fn load_arrow_doc(path: &Path) -> Result<ArrowDoc> {
 /// subheading (`HLD`, `LLD`, `EARS`, `Tests`, `Code`), and the rows of a
 /// references table (`| LLD | `docs/llds/x.md` |`), recorded as a code span. A heading that starts
 /// with one of these and goes on with a description, such as
-/// `### Tests / Evals`, counts as that section (see [`reference_section`]).
+/// `### Tests / Evals`, counts as that section.
 /// Bullets under any other heading are dropped and the heading is recorded
 /// in `unrecognized_reference_sections`, so that future additions to the
 /// methodology don't fail parsing. Bullet text is collected from all inline events (plain

@@ -11,7 +11,7 @@
 //! identifier on an `@spec` line.
 //!
 //! In recognised source files the `@spec` keyword must also sit inside a
-//! comment ([`find_citation_lists_in_source_line`]), so a mention inside a
+//! comment ([`find_citation_lists_in_source_text`]), so a mention inside a
 //! string literal is not a citation. [`find_citations_in_line`] is the
 //! keyword-only rule, which still applies to prose files.
 //!
@@ -147,7 +147,7 @@ fn is_lid_project(dir: &Path) -> bool {
 
 /// Whether `path` lies inside a LID project nested below `root`: some
 /// directory strictly between them holds its own `docs/arrows/index.yaml`.
-/// [`scan_path_with`] skips such files; a front end that checks one file
+/// [`scan_path`] skips such files; a front end that checks one file
 /// on its own must skip them too. A `path` outside `root` is not nested.
 #[must_use]
 pub fn in_nested_project(root: &Path, path: &Path) -> bool {
@@ -208,7 +208,10 @@ pub fn would_scan(root: &Path, path: &Path) -> bool {
 /// Walk `root` and collect every `@spec` citation in source files, with
 /// the built-in conventions deciding each citation's kind.
 ///
-/// See [`scan_path_with`].
+/// Skips nested LID projects (directories with their own
+/// `docs/arrows/index.yaml`). Honours `.gitignore` and `.ignore`, and skips
+/// files that aren't valid UTF-8. Citations are returned sorted by
+/// `(file, line)`; several citations on one line keep their textual order.
 #[must_use]
 pub fn scan_path(root: &Path) -> Vec<SpecCitation> {
     scan_path_with(root, &PathClassifier::default())
@@ -225,7 +228,7 @@ pub fn scan_path(root: &Path) -> Vec<SpecCitation> {
 /// Citations are returned sorted by `(file, line)`; several citations on
 /// one line keep their textual order.
 #[must_use]
-pub fn scan_path_with(root: &Path, classifier: &PathClassifier) -> Vec<SpecCitation> {
+pub(crate) fn scan_path_with(root: &Path, classifier: &PathClassifier) -> Vec<SpecCitation> {
     let mut out = Vec::new();
     let root_buf = root.to_path_buf();
     let walk = WalkBuilder::new(root)
@@ -312,8 +315,8 @@ pub struct TextCitation {
 ///
 /// For a `.json` file (extension compared case-sensitively, as for the
 /// comment syntaxes) that is exactly [`find_spec_ids_citations`]. For any
-/// other file it is [`find_citations_in_source_line`] on each line. Only
-/// the extension of `path` is used.
+/// other file it is the IDs of [`find_citation_lists_in_source_text`].
+/// Only the extension of `path` is used.
 #[must_use]
 pub fn find_citations_in_text(path: &Path, text: &str) -> Vec<TextCitation> {
     if is_json(path) {
@@ -401,7 +404,7 @@ pub struct LineCitation {
 }
 
 /// One `@spec` keyword on a line and the IDs cited after it. Returned by
-/// [`find_citation_lists_in_line`].
+/// [`find_citation_lists_in_source_text`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CitationList {
     /// Byte range of the `@spec` keyword within the line.
@@ -420,7 +423,7 @@ pub struct CitationList {
 /// A list whose tokens are all invalid IDs (no digit) is still returned,
 /// with no IDs. Empty result for lines without `@spec`.
 #[must_use]
-pub fn find_citation_lists_in_line(line: &str) -> Vec<CitationList> {
+pub(crate) fn find_citation_lists_in_line(line: &str) -> Vec<CitationList> {
     CITATION_LIST_RE
         .captures_iter(line)
         .filter_map(|caps| {
@@ -445,12 +448,14 @@ pub fn find_citation_lists_in_line(line: &str) -> Vec<CitationList> {
 }
 
 /// Extract every valid `@spec` reference on `line`, with the byte range
-/// of each spec ID within `line`: the IDs of
-/// [`find_citation_lists_in_line`], flattened.
+/// of each spec ID within `line`.
+///
+/// Only IDs in the citation list directly after an `@spec` keyword count:
+/// IDs separated by commas and/or whitespace, ending at the first token
+/// that is not an ID. Each `@spec` on the line starts its own list.
 ///
 /// This is the keyword-only rule: it does not check that the keyword is
-/// in a comment. For a line of a known file, use
-/// [`find_citations_in_source_line`].
+/// in a comment. For a known file, use [`find_citations_in_text`].
 #[must_use]
 pub fn find_citations_in_line(line: &str) -> Vec<LineCitation> {
     find_citation_lists_in_line(line)
@@ -459,7 +464,8 @@ pub fn find_citations_in_line(line: &str) -> Vec<LineCitation> {
         .collect()
 }
 
-/// [`find_citation_lists_in_line`] for a line of the file at `path`.
+/// [`find_citation_lists_in_line`] for a line of the file at `path`, read
+/// on its own: the line-local form of [`find_citation_lists_in_source_text`].
 ///
 /// In a recognised source file (by extension) an `@spec` counts only
 /// inside a comment: after the line's first comment opener that is not
@@ -475,8 +481,8 @@ pub fn find_citations_in_line(line: &str) -> Vec<LineCitation> {
 /// A `.json` file has no comments, so every `@spec` in it is inside a
 /// string: it cites nothing, and the result is always empty. JSON cites
 /// through `spec_ids` instead ([`find_citations_in_text`]).
-#[must_use]
-pub fn find_citation_lists_in_source_line(path: &Path, line: &str) -> Vec<CitationList> {
+#[cfg(test)]
+fn find_citation_lists_in_source_line(path: &Path, line: &str) -> Vec<CitationList> {
     if is_json(path) {
         return Vec::new();
     }
@@ -484,8 +490,14 @@ pub fn find_citation_lists_in_source_line(path: &Path, line: &str) -> Vec<Citati
 }
 
 /// Every citation list in `text`, the content of the file at `path`, with
-/// its 0-based line: [`find_citation_lists_in_source_line`] on each line,
-/// following strings and block comments that span lines.
+/// its 0-based line, following strings and block comments that span lines.
+///
+/// In a recognised source file (by extension) an `@spec` counts only
+/// inside a comment: after the line's first comment opener that is not
+/// inside a string literal or block comment. `s = "# @spec A-1"` cites
+/// nothing; `x = 1  # @spec A-1` cites `A-1`. Markdown, YAML and unknown
+/// extensions keep the keyword-only rule ([`find_citations_in_line`]). A
+/// `.json` file has no comments: the result is always empty.
 #[must_use]
 pub fn find_citation_lists_in_source_text(path: &Path, text: &str) -> Vec<(usize, CitationList)> {
     if is_json(path) {
@@ -505,14 +517,15 @@ pub fn find_citation_lists_in_source_text(path: &Path, text: &str) -> Vec<(usize
 
 /// [`find_citations_in_line`] for a line of the file at `path`, with the
 /// comment rule of [`find_citation_lists_in_source_line`].
-#[must_use]
-pub fn find_citations_in_source_line(path: &Path, line: &str) -> Vec<LineCitation> {
+#[cfg(test)]
+fn find_citations_in_source_line(path: &Path, line: &str) -> Vec<LineCitation> {
     find_citation_lists_in_source_line(path, line)
         .into_iter()
         .flat_map(|l| l.ids)
         .collect()
 }
 
+#[cfg(test)]
 fn citation_lists_with(line: &str, syntax: Option<&CommentSyntax>) -> Vec<CitationList> {
     citation_lists_carried(line, syntax, &mut line_local_carry(line, syntax))
 }
@@ -520,6 +533,7 @@ fn citation_lists_with(line: &str, syntax: Option<&CommentSyntax>) -> Vec<Citati
 /// A line read on its own has no preceding `/*`; a leading `*` (not `*/`)
 /// stands in for one. Whole-text scans track `/*` instead, so a code line
 /// such as `*s = "..."` is not mistaken for a comment there.
+#[cfg(test)]
 fn line_local_carry(line: &str, syntax: Option<&CommentSyntax>) -> Carry {
     let t = line.trim_start();
     if syntax.is_some_and(|s| s.block_comments) && t.starts_with('*') && !t.starts_with("*/") {

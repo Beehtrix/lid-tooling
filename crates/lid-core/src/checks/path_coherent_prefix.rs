@@ -83,7 +83,7 @@ impl Check for PathCoherentPrefixCheck {
 /// components (not the filename itself), joining them with `-`. Returns
 /// `None` when the file is not under `docs/intent/` or sits directly in
 /// the intent root with no segment subdirectory.
-pub fn derive_prefix(root: &Path, spec_path: &Path) -> Option<String> {
+pub(crate) fn derive_prefix(root: &Path, spec_path: &Path) -> Option<String> {
     let rel = spec_path.strip_prefix(root).ok()?;
     let under_intent = rel.strip_prefix("docs/intent").ok()?;
     let dir = under_intent.parent()?;

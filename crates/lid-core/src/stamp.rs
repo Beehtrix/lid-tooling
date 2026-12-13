@@ -541,7 +541,11 @@ impl Fnv1a {
 /// by the rule in the module docs. `citations` holds the 1-based lines of
 /// `text` that carry an `@spec` citation.
 #[must_use]
-pub fn test_block<'a>(text: &'a str, line: usize, citations: &BTreeSet<usize>) -> Vec<&'a str> {
+pub(crate) fn test_block<'a>(
+    text: &'a str,
+    line: usize,
+    citations: &BTreeSet<usize>,
+) -> Vec<&'a str> {
     let lines: Vec<&str> = text.lines().collect();
     let Some(start) = line.checked_sub(1).filter(|&i| i < lines.len()) else {
         return Vec::new();
@@ -659,7 +663,7 @@ fn closes_scope(trimmed: &str) -> bool {
 
 /// A block's lines trimmed, without blank ones, joined by newlines.
 #[must_use]
-pub fn normalize_block(lines: &[&str]) -> String {
+pub(crate) fn normalize_block(lines: &[&str]) -> String {
     lines
         .iter()
         .map(|l| l.trim())

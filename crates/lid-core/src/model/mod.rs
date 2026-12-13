@@ -15,7 +15,8 @@ pub use arrow::{
     ArrowIndex, EarsLintSettings, Edge, EdgeKind, IndexProblem, ParseStatusError, Segment,
     Settings, Status, Unmapped, UnmappedDocs,
 };
-pub use arrow_doc::{ArrowDoc, ArrowReferences, KNOWN_REFERENCE_SECTIONS, reference_section};
+pub(crate) use arrow_doc::reference_section;
+pub use arrow_doc::{ArrowDoc, ArrowReferences, KNOWN_REFERENCE_SECTIONS};
 pub use citation::{CitationKind, SpecCitation};
 pub use decision_doc::{DecisionDoc, DecisionScope};
 pub use ids::{GitSha, SegmentId, SpecId};

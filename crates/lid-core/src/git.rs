@@ -1,6 +1,6 @@
 //! Read a project as it was at an earlier git revision.
 //!
-//! [`project_at`] writes the files of a commit into a temporary directory
+//! `project_at` writes the files of a commit into a temporary directory
 //! with `git ls-tree` and `git cat-file`, so the user's repository, index and
 //! worktrees are never touched. The `lost-links` comparison loads the base project
 //! from there.
@@ -79,7 +79,7 @@ fn trimmed(bytes: &[u8]) -> String {
 /// # Errors
 /// See [`GitError`]: git missing, `root` outside a git repository, `rev`
 /// not naming a commit, or the extraction failing.
-pub fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf), GitError> {
+pub(crate) fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf), GitError> {
     let io_err = |path: &Path| {
         let path = path.to_path_buf();
         move |source| GitError::Io { path, source }
