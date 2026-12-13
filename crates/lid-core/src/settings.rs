@@ -420,6 +420,7 @@ mod tests {
             (&["/abs/*.xml"][..], Some("-x")),
             (&["../up.xml"][..], Some("")),
             (&["\\\\host\\r.xml"][..], Some("--output=x")),
+            (&["/abs/r.xml"][..], Some("  ")),
         ] {
             let (s, problems) = resolve(&raw(results, base));
             let keys: Vec<&str> = problems.iter().map(|p| p.key.as_str()).collect();

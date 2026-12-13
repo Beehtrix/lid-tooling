@@ -1461,6 +1461,79 @@ fn lsp_skips_results_it_cannot_read_and_shows_the_rest() {
     );
 }
 
+/// Run git in `dir`, isolated from the developer's git config.
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=lid",
+            "-c",
+            "user.email=lid@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        // A config file that does not exist reads as empty on every OS.
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            std::env::temp_dir().join("lid-tooling-tests-no-gitconfig"),
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn every_surface_reports_lost_links_from_settings_base() {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("git is not on PATH; skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    project_with_results(root, "");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    git(root, &["tag", "base"]);
+    write(
+        root,
+        "docs/intent/auth/auth-specs.md",
+        "# auth\n\n- [x] **AUTH-001**: The system shall log in.\n- [ ] **AUTH-002**: The system shall log out.\n",
+    );
+    fs::remove_file(root.join("tests/logout.rs")).unwrap();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\nsettings:\n  base: base\n",
+    );
+    let expected = lid_conformance::norm::bag([(
+        "lost-links".to_owned(),
+        "warning".to_owned(),
+        Some("docs/intent/auth/auth-specs.md".to_owned()),
+        Some(4),
+    )]);
+    assert_eq!(cli::findings(root), expected, "lidc");
+    assert_eq!(Mcp::start().findings(root), expected, "lid-mcp");
+    let lsp = lid_conformance::surfaces::lsp::findings(root).diagnostics;
+    assert_eq!(
+        lid_conformance::norm::without_lines(&lsp),
+        lid_conformance::norm::without_lines(&expected),
+        "lid-lsp"
+    );
+}
+
 // @spec MCP-071
 #[test]
 fn mcp_check_settings_results_yield_to_the_call() {
