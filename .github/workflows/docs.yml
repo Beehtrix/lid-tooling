@@ -13,8 +13,9 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
-# A newer push to a pull request cancels its older build. On main a run is
-# never cancelled, since it may be deploying: the next one waits for it.
+# A newer push to a pull request cancels its older build. On main the running
+# build/deploy is never cancelled: the newest queued run waits for it (an older
+# queued run is superseded, as GitHub keeps one pending run per group).
 concurrency:
   group: docs-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
