@@ -1,6 +1,6 @@
 # Scope for cargo-mutants (scripts/hunt.sh --deep): the parser, the checks,
 # the spec-ID logic, project discovery, the MCP tools, and the baseline,
-# settings, fix, lost-links, test-results and stamp modules.
+# settings, fix, lost-links, test-results, stamp and git modules.
 examine_globs = [
   "crates/lid-core/src/parse/**",
   "crates/lid-core/src/checks/**",
