@@ -55,13 +55,13 @@ The Navigator and the status item need code, so the plugin runs a worker: a Node
 | `terminal:send` | Opening a terminal that runs `lidc check`, and closing the one it opened before |
 | `agent:read` | Re-running the check when an agent finishes a turn or stops to ask for input |
 
-The worker runs `lid-lsp` in the workspace folder and watches `docs/arrows/index.yaml` and everything under `docs/intent/`. Edits made in the Navigator are carried out by `lid-lsp`, which writes `index.yaml` and spec files directly, as it does for VS Code and IntelliJ. The capabilities above do not cover those writes: a `trusted-worker` plugin already has your user account's file access.
+The worker runs `lid-lsp` in the workspace folder and watches everything under `docs/arrows/` and `docs/intent/`. Edits made in the Navigator are carried out by `lid-lsp`, which writes `index.yaml` and spec files directly, as it does for VS Code and IntelliJ. The capabilities above do not cover those writes: a `trusted-worker` plugin already has your user account's file access.
 
 ## Intent Navigator
 
 Open the **Intent Navigator** panel in a workspace that has `docs/arrows/index.yaml`. It is the same page as in VS Code and IntelliJ, with the same editing; [Intent Navigator](navigator.md) describes it. Clicking a document or a spec opens the file in Orca's editor.
 
-The graph follows the focused workspace and redraws when `index.yaml` or anything under `docs/intent/` changes. A change to another arrow doc under `docs/arrows/` shows up at the next reload (see [Check status](#check-status)).
+The graph follows the focused workspace and redraws when anything under `docs/arrows/` or `docs/intent/` changes.
 
 If `lid-lsp` is missing, is too old to serve the Navigator ("…; update lid-tooling."), or exits, the panel says so instead of drawing a graph. Reopening the panel starts it again.
 
