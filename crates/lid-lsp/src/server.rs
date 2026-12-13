@@ -2090,6 +2090,175 @@ mod tests {
             assert!(message.contains("not an id"), "{bad}");
         }
 
+        /// A project whose `src/login.rs` cites AUTH-001 from
+        /// `docs/intent/auth/auth-specs.md`, loaded by a started server.
+        #[cfg(unix)]
+        async fn auth_project() -> (tempfile::TempDir, PathBuf, Harness) {
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            for (rel, text) in [
+                (
+                    "docs/arrows/index.yaml",
+                    "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+                ),
+                ("docs/arrows/auth.md", "# auth\n"),
+                ("docs/intent/auth/auth-specs.md", AUTH_SPECS),
+                ("src/login.rs", LOGIN),
+            ] {
+                let p = root.join(rel);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+            let mut h = Harness::start(&root, load).await;
+            h.next("lid/checkSummary").await;
+            (dir, root, h)
+        }
+
+        #[cfg(unix)]
+        const AUTH_SPECS: &str = "# auth\n\n- [x] **AUTH-001**: The system shall log in.\n";
+        #[cfg(unix)]
+        const LOGIN: &str = "// @spec AUTH-001\nfn login() {}\n";
+
+        /// Answer `req` while the closed file at `fifo`, which the handler
+        /// reads, is a FIFO that only yields `text` once a writer opens it.
+        /// On this current-thread runtime the writer is a timer task, so it
+        /// runs only if the handler's read leaves the runtime free; a read
+        /// on the runtime thread blocks until a watchdog thread opens the
+        /// FIFO instead, and the test fails.
+        #[cfg(unix)]
+        async fn answer_while_a_read_blocks(
+            h: &mut Harness,
+            fifo: &Path,
+            text: &'static str,
+            req: Request,
+        ) -> Value {
+            const RUNTIME: u8 = 1;
+            const WATCHDOG: u8 = 2;
+            std::fs::remove_file(fifo).unwrap();
+            let made = std::process::Command::new("mkfifo")
+                .arg(fifo)
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo failed");
+            let writer = Arc::new(std::sync::atomic::AtomicU8::new(0));
+            // Opening a FIFO for writing blocks until the handler opens it
+            // to read, so each writer is a thread of its own.
+            let open_writer = |by: u8| {
+                let (writer, fifo) = (Arc::clone(&writer), fifo.to_owned());
+                move || {
+                    if writer
+                        .compare_exchange(0, by, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                    {
+                        std::thread::spawn(move || std::fs::write(fifo, text).unwrap());
+                    }
+                }
+            };
+            let watchdog = open_writer(WATCHDOG);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                watchdog();
+            });
+            let runtime = open_writer(RUNTIME);
+            let (response, ()) = tokio::time::timeout(
+                Duration::from_secs(20),
+                futures::future::join(h.call(req), async {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    runtime();
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                writer.load(Ordering::SeqCst),
+                RUNTIME,
+                "the handler read {} on the async runtime thread",
+                fifo.display()
+            );
+            response.unwrap()
+        }
+
+        #[cfg(unix)]
+        fn at_auth_001(specs: &Url) -> Value {
+            json!({"textDocument": {"uri": specs}, "position": {"line": 2, "character": 10}})
+        }
+
+        #[cfg(unix)]
+        async fn open(h: &mut Harness, uri: &Url, text: &str) {
+            h.call(
+                Request::build("textDocument/didOpen")
+                    .params(json!({"textDocument": {
+                        "uri": uri, "languageId": "markdown", "version": 1, "text": text,
+                    }}))
+                    .finish(),
+            )
+            .await;
+        }
+
+        #[cfg(unix)]
+        #[tokio::test(flavor = "current_thread")]
+        async fn references_read_citing_files_off_the_runtime_thread() {
+            let (_dir, root, mut h) = auth_project().await;
+            let specs = Url::from_file_path(root.join("docs/intent/auth/auth-specs.md")).unwrap();
+            open(&mut h, &specs, AUTH_SPECS).await;
+            let mut params = at_auth_001(&specs);
+            params["context"] = json!({"includeDeclaration": false});
+            let req = Request::build("textDocument/references")
+                .id(2)
+                .params(params)
+                .finish();
+            let refs =
+                answer_while_a_read_blocks(&mut h, &root.join("src/login.rs"), LOGIN, req).await;
+            let cited = Url::from_file_path(root.join("src/login.rs")).unwrap();
+            assert_eq!(refs["result"][0]["uri"], cited.as_str(), "{refs}");
+        }
+
+        #[cfg(unix)]
+        #[tokio::test(flavor = "current_thread")]
+        async fn rename_reads_citing_files_off_the_runtime_thread() {
+            let (_dir, root, mut h) = auth_project().await;
+            let specs = Url::from_file_path(root.join("docs/intent/auth/auth-specs.md")).unwrap();
+            open(&mut h, &specs, AUTH_SPECS).await;
+            let mut params = at_auth_001(&specs);
+            params["newName"] = json!("AUTH-007");
+            let req = Request::build("textDocument/rename")
+                .id(2)
+                .params(params)
+                .finish();
+            let edit =
+                answer_while_a_read_blocks(&mut h, &root.join("src/login.rs"), LOGIN, req).await;
+            let cited = Url::from_file_path(root.join("src/login.rs")).unwrap();
+            let edits = &edit["result"]["changes"][cited.as_str()];
+            assert_eq!(edits[0]["newText"], "AUTH-007", "{edit}");
+        }
+
+        #[cfg(unix)]
+        #[tokio::test(flavor = "current_thread")]
+        async fn code_actions_read_spec_files_off_the_runtime_thread() {
+            let (_dir, root, mut h) = auth_project().await;
+            let src = Url::from_file_path(root.join("src/new.rs")).unwrap();
+            open(&mut h, &src, "// @spec AUTH-999\n").await;
+            let range = json!({"start": {"line": 0, "character": 9},
+                "end": {"line": 0, "character": 17}});
+            let req = Request::build("textDocument/codeAction")
+                .id(2)
+                .params(json!({
+                    "textDocument": {"uri": src},
+                    "range": range,
+                    "context": {"diagnostics": [{
+                        "range": range,
+                        "source": env!("CARGO_PKG_NAME"),
+                        "code": "reverse-orphan",
+                        "message": "unknown spec AUTH-999",
+                    }]},
+                }))
+                .finish();
+            let specs = root.join("docs/intent/auth/auth-specs.md");
+            let actions = answer_while_a_read_blocks(&mut h, &specs, AUTH_SPECS, req).await;
+            let title = actions["result"][0]["title"].as_str().unwrap_or_default();
+            assert!(title.starts_with("Add AUTH-999 to"), "{actions}");
+        }
+
         /// The handlers' file reads must not run on the async worker.
         #[tokio::test(flavor = "current_thread")]
         async fn blocking_runs_off_the_runtime_thread() {
