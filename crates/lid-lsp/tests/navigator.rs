@@ -731,3 +731,61 @@ fn a_command_publishes_the_diagnostics_its_edit_causes() {
     let (before, _) = published.expect("no orphan diagnostics for the new spec file");
     assert_eq!(*before, seen);
 }
+
+fn open(s: &mut Session, path: &Path, language: &str, text: &str) {
+    s.notify(
+        "textDocument/didOpen",
+        &json!({"textDocument": {
+            "uri": uri(path), "languageId": language, "version": 1, "text": text,
+        }}),
+    );
+}
+
+#[test]
+fn references_on_a_segment_in_the_index_list_its_key_and_mentions() {
+    let p = Project::new();
+    let mut s = Session::start(&p.root);
+    open(&mut s, &p.index(), "yaml", INDEX);
+    // `billing` in `    blocks: [billing]`.
+    let resp = s.request(
+        "textDocument/references",
+        &json!({
+            "textDocument": {"uri": uri(&p.index())},
+            "position": {"line": 6, "character": 14},
+            "context": {"includeDeclaration": true},
+        }),
+    );
+    let mut got: Vec<(u64, u64, u64)> = resp["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{resp}"))
+        .iter()
+        .map(|l| {
+            assert_eq!(l["uri"], uri(&p.index()));
+            let r = &l["range"];
+            assert_eq!(r["start"]["line"], r["end"]["line"]);
+            (
+                r["start"]["line"].as_u64().unwrap(),
+                r["start"]["character"].as_u64().unwrap(),
+                r["end"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    got.sort_unstable();
+    assert_eq!(got, [(6, 13, 20), (8, 2, 9)]);
+}
+
+#[test]
+fn document_symbols_for_other_markdown_are_null_not_empty() {
+    // An empty list would hide the editor's own heading outline.
+    let p = Project::new();
+    let readme = p.root.join("README.md");
+    fs::write(&readme, "# Readme\n\n## Usage\n").unwrap();
+    let mut s = Session::start(&p.root);
+    open(&mut s, &readme, "markdown", "# Readme\n\n## Usage\n");
+    let resp = s.request(
+        "textDocument/documentSymbol",
+        &json!({"textDocument": {"uri": uri(&readme)}}),
+    );
+    assert!(resp["error"].is_null(), "{resp}");
+    assert!(resp["result"].is_null(), "{resp}");
+}

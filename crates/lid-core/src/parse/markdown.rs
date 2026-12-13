@@ -936,13 +936,7 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
     let mut section: Option<&'static str> = None;
     let mut collecting_heading = false;
     let mut heading_buf = String::new();
-    // The item's source range, its text as `parse_arrow_doc` builds it, and
-    // the source range of its first code span.
-    let mut item: Option<(
-        std::ops::Range<usize>,
-        String,
-        Option<std::ops::Range<usize>>,
-    )> = None;
+    let mut item: Option<RefItem> = None;
 
     for (event, range) in Parser::new(content).into_offset_iter() {
         match event {
@@ -965,50 +959,45 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
                 }
             }
             Event::Text(t) | Event::Code(t) if collecting_heading => heading_buf.push_str(&t),
-            Event::Start(Tag::Item) if in_references => item = Some((range, String::new(), None)),
+            Event::Start(Tag::Item) if in_references => item = Some(RefItem::default()),
             Event::End(TagEnd::Item) => {
-                let Some((source, buf, code)) = item.take() else {
+                let Some(it) = item.take() else {
                     continue;
                 };
                 let Some(section) = section else {
                     continue;
                 };
-                let raw = buf.trim();
+                let raw = it.buf.trim();
                 let Some(path) = arrow_ref_path(raw) else {
                     continue;
                 };
-                // `arrow_ref_path` takes the first code span when there is
-                // one, so look there; otherwise the path is plain text in
-                // the item. Searching the whole item could land on an
-                // earlier plain-text copy of a code-span path.
-                let within = code.unwrap_or(source);
-                let Some(at) = content[within.clone()].find(path) else {
+                let Some(byte_range) = it.locate(content, raw, path) else {
                     continue;
                 };
-                let start = within.start + at;
                 out.push(ArrowRefSpan {
                     section: section.to_owned(),
                     raw: raw.to_owned(),
                     path: path.to_owned(),
-                    byte_range: start..start + path.len(),
+                    byte_range,
                 });
             }
             Event::Text(t) => {
-                if let Some((_, buf, _)) = item.as_mut() {
-                    buf.push_str(&t);
+                if let Some(it) = item.as_mut() {
+                    it.text.push((it.buf.len(), t.len(), range));
+                    it.buf.push_str(&t);
                 }
             }
             Event::Code(t) => {
-                if let Some((_, buf, code)) = item.as_mut() {
-                    code.get_or_insert(range);
-                    buf.push('`');
-                    buf.push_str(&t);
-                    buf.push('`');
+                if let Some(it) = item.as_mut() {
+                    it.code.get_or_insert(range);
+                    it.buf.push('`');
+                    it.buf.push_str(&t);
+                    it.buf.push('`');
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some((_, buf, _)) = item.as_mut() {
-                    buf.push(' ');
+                if let Some(it) = item.as_mut() {
+                    it.buf.push(' ');
                 }
             }
             _ => {}
@@ -1016,6 +1005,64 @@ pub fn arrow_reference_spans(content: &str) -> Vec<ArrowRefSpan> {
     }
     out.extend(table_references(content));
     out
+}
+
+/// A reference bullet being collected by [`arrow_reference_spans`].
+#[derive(Debug, Default)]
+struct RefItem {
+    /// The bullet's text as [`parse_arrow_doc`] builds it.
+    buf: String,
+    /// Each text event: its offset and length in `buf`, and its source range.
+    /// They differ in length when the source has an escape or an entity.
+    text: Vec<(usize, usize, std::ops::Range<usize>)>,
+    /// Source range of the first code span.
+    code: Option<std::ops::Range<usize>>,
+}
+
+impl RefItem {
+    /// Source range of `path`, which [`arrow_ref_path`] took from `raw`, a
+    /// trim of `buf`.
+    fn locate(&self, content: &str, raw: &str, path: &str) -> Option<std::ops::Range<usize>> {
+        // `arrow_ref_path` takes the first code span when there is one, so
+        // look there: searching the whole item could land on an earlier
+        // plain-text copy of a code-span path.
+        if let Some(code) = &self.code {
+            let at = content.get(code.clone())?.find(path)?;
+            return Some(code.start + at..code.start + at + path.len());
+        }
+        // Otherwise the path starts the bullet's text, which may have been
+        // unescaped (`my\_file`, `&amp;`), so map its `buf` offsets back
+        // through the text events instead of searching the source.
+        let start = self.buf.len() - self.buf.trim_start().len() + raw.find(path)?;
+        let end = start + path.len();
+        Some(self.source_offset(start, false)?..self.source_offset(end, true)?)
+    }
+
+    /// The source offset of `buf` offset `at`: as an end bound when `end`,
+    /// else as a start bound. Inside an event whose text differs from its
+    /// source only its edges map.
+    fn source_offset(&self, at: usize, end: bool) -> Option<usize> {
+        self.text.iter().find_map(|(off, len, src)| {
+            let inside = if end {
+                *off < at && at <= off + len
+            } else {
+                *off <= at && at < off + len
+            };
+            if !inside {
+                return None;
+            }
+            let delta = at - off;
+            if *len == src.len() {
+                Some(src.start + delta)
+            } else if delta == 0 {
+                Some(src.start)
+            } else if delta == *len {
+                Some(src.end)
+            } else {
+                None
+            }
+        })
+    }
 }
 
 /// Load and parse a standalone decision document.
@@ -1207,6 +1254,23 @@ mod tests {
         // Inside the backticks, not the tail of `docs/README.md` at 7.
         assert_eq!(spans[0].byte_range.start - line_start, 23);
         assert_eq!(&doc[spans[0].byte_range.clone()], "README.md");
+    }
+
+    #[test]
+    fn arrow_reference_span_survives_markdown_escapes() {
+        let doc = "## References\n\n### LLD\n- docs/my\\_file.md\n- docs/a&amp;b.md\n";
+        let spans = arrow_reference_spans(doc);
+        let got: Vec<(&str, &str)> = spans
+            .iter()
+            .map(|s| (s.path.as_str(), &doc[s.byte_range.clone()]))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("docs/my_file.md", "docs/my\\_file.md"),
+                ("docs/a&b.md", "docs/a&amp;b.md"),
+            ]
+        );
     }
 
     #[test]
