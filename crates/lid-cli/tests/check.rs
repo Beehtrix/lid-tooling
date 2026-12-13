@@ -1926,6 +1926,82 @@ fn results_join_groups_stacked_citations_and_sibling_titles() {
     );
 }
 
+/// The proven-coverage findings for AUTH-001 and AUTH-002 given one test
+/// file and its JUnit run, as (spec, severity).
+fn proven_findings(test_file: &str, body: &str, junit: &str) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_minimal_repo(root, "");
+    fs::write(
+        root.join("docs/intent/auth/auth-specs.md"),
+        "# auth\n\n- [x] **AUTH-001**: ok.\n- [x] **AUTH-002**: ok.\n",
+    )
+    .unwrap();
+    fs::write(root.join(test_file), body).unwrap();
+    fs::write(root.join("junit.xml"), junit).unwrap();
+    let results = root.join("junit.xml");
+    let (_code, v) = check_with(
+        root,
+        &["--only", "coverage", "--results", results.to_str().unwrap()],
+    );
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["check"] == "proven-coverage")
+        .map(|f| {
+            (
+                f["spec"].as_str().unwrap().to_owned(),
+                f["severity"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn results_report_a_cited_test_failing_beside_a_passing_namesake_in_another_group() {
+    let got = proven_findings(
+        "tests/a.test.ts",
+        "describe(\"user\", () => {\n  it(\"saves\", () => {});\n});\ndescribe(\"admin\", () => {\n  // @spec AUTH-002\n  it(\"saves\", () => {});\n});\n",
+        r#"<testsuite name="ts">
+  <testcase name="user saves" file="tests/a.test.ts"/>
+  <testcase name="admin saves" file="tests/a.test.ts"><failure/></testcase>
+</testsuite>
+"#,
+    );
+    assert!(
+        got.contains(&("AUTH-002".into(), "error".into())),
+        "{got:?}"
+    );
+    let got = proven_findings(
+        "tests/m.rs",
+        "mod a {\n    #[test]\n    fn works() {}\n}\nmod bb {\n    // @spec AUTH-002\n    #[test]\n    fn works() {}\n}\n",
+        r#"<testsuite name="rs">
+  <testcase name="a::works" file="tests/m.rs"/>
+  <testcase name="bb::works" file="tests/m.rs"><failure/></testcase>
+</testsuite>
+"#,
+    );
+    assert!(
+        got.contains(&("AUTH-002".into(), "error".into())),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn results_join_trailing_citations_on_consecutive_one_line_tests_to_their_own_test() {
+    let got = proven_findings(
+        "tests/t.test.ts",
+        "it(\"a\", () => expect(1).toBe(2)); // @spec AUTH-001\nit(\"b\", () => expect(1).toBe(1)); // @spec AUTH-002\n",
+        r#"<testsuite name="ts">
+  <testcase name="a" file="tests/t.test.ts"><failure/></testcase>
+  <testcase name="b" file="tests/t.test.ts"/>
+</testsuite>
+"#,
+    );
+    assert_eq!(got, [("AUTH-001".to_owned(), "error".to_owned())]);
+}
+
 #[test]
 fn settings_fail_on_sets_the_default_gate() {
     let dir = tempfile::tempdir().unwrap();

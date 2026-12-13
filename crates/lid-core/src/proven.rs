@@ -7,7 +7,7 @@
 //! ones) a warning, and a passing one proves the spec.
 //!
 //! A citation is joined to its own test where it can be: the test name on
-//! the header of the [test block](crate::stamp::test_block) under it (`fn`,
+//! the header of the test under it (`fn`,
 //! `def`, `func`, `fun` or `void` NAME, or `it("…")` / `test("…")`), and the
 //! file's cases whose name is that name, ends with it (`tests::NAME`,
 //! `Class.NAME`, `describe NAME`), or adds parameters (`NAME[1]`, `NAME()`,
@@ -120,58 +120,108 @@ struct Cited {
     test: Option<String>,
 }
 
-/// Every test citation, by spec, each file read once. Citations stacked on
-/// consecutive lines above one test all name that test.
+/// The lines `test_name` reads for the citation on 1-based `line`: that
+/// line and those under it through the first that is not blank, an
+/// attribute or a decorator, stopping before another citation.
+fn header<'a>(lines: &[&'a str], line: usize, cited: &BTreeSet<usize>) -> Vec<&'a str> {
+    let Some(start) = line.checked_sub(1).filter(|&i| i < lines.len()) else {
+        return Vec::new();
+    };
+    let mut out = vec![lines[start]];
+    for (i, &l) in lines.iter().enumerate().skip(start + 1) {
+        if cited.contains(&(i + 1)) {
+            break;
+        }
+        out.push(l);
+        let t = l.trim();
+        if !t.is_empty() && !t.starts_with("#[") && !t.starts_with('@') {
+            break;
+        }
+    }
+    out
+}
+
+/// Every test citation, by spec, each file read and split once. Citations
+/// stacked on consecutive comment lines above one test all name that test.
 fn cited_tests(repo: &LidRepo) -> BTreeMap<&crate::model::SpecId, Vec<Cited>> {
     let mut texts: BTreeMap<&Path, String> = BTreeMap::new();
-    let mut out: BTreeMap<&crate::model::SpecId, Vec<Cited>> = BTreeMap::new();
-    // Each file's citation lines, where a test block stops.
-    let mut cited_lines: BTreeMap<&Path, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    // Each file's citation lines, where a test header stops.
+    let mut cited_lines: BTreeMap<&Path, BTreeSet<usize>> = BTreeMap::new();
     for c in &repo.citations {
         cited_lines.entry(&c.file).or_default().insert(c.line);
     }
-    for c in repo
+    let test_cites: Vec<_> = repo
         .citations
         .iter()
         .filter(|c| c.kind == CitationKind::Test)
-    {
-        let rel = c.file.strip_prefix(&repo.root).unwrap_or(&c.file);
+        .collect();
+    for c in &test_cites {
         // A file that cannot be read gives no test name: its citation is
         // joined by file.
-        let text = texts
-            .entry(&c.file)
-            .or_insert_with(|| std::fs::read_to_string(repo.root.join(rel)).unwrap_or_default());
-        let lines: Vec<&str> = text.lines().collect();
+        texts.entry(&c.file).or_insert_with(|| {
+            let rel = c.file.strip_prefix(&repo.root).unwrap_or(&c.file);
+            std::fs::read_to_string(repo.root.join(rel)).unwrap_or_default()
+        });
+    }
+    let lines: BTreeMap<&Path, Vec<&str>> = texts
+        .iter()
+        .map(|(&f, t)| (f, t.lines().collect()))
+        .collect();
+    let mut out: BTreeMap<&crate::model::SpecId, Vec<Cited>> = BTreeMap::new();
+    for c in test_cites {
+        let rel = c.file.strip_prefix(&repo.root).unwrap_or(&c.file);
+        let lines = &lines[c.file.as_path()];
         let mut line = c.line;
-        while lines.get(line).is_some_and(|next| next.contains("@spec")) {
+        // Only a citation line that holds no test of its own stacks onto the
+        // next one; a one-line test with a trailing citation is its own test.
+        while lines
+            .get(line.wrapping_sub(1))
+            .is_some_and(|here| !TEST_NAME.is_match(here))
+            && lines.get(line).is_some_and(|next| next.contains("@spec"))
+        {
             line += 1;
         }
         out.entry(&c.id).or_default().push(Cited {
             rel: normalize(&rel.to_string_lossy()),
-            test: test_name(&crate::stamp::test_block(
-                text,
-                line,
-                &cited_lines[c.file.as_path()],
-            )),
+            test: test_name(&header(lines, line, &cited_lines[c.file.as_path()])),
         });
     }
     out
 }
 
-/// The cases in `in_file` that report on `test`: of those whose name names
+/// The cases in `in_file` that report on `test`. Of those whose name names
 /// it, the ones with the shortest name, so `logs in` is not also matched by
-/// a sibling `user logs in`; parameterised runs share one length.
+/// a sibling `user logs in`; parameterised runs share one length. A longer
+/// match under a prefix that does not extend a shortest one's (`admin saves`
+/// beside `user saves`, `bb::works` beside `a::works`) is a namesake in
+/// another group, which may be the cited test, so it counts too.
 fn cases_naming<'a>(in_file: &[&'a TestCase], test: &str) -> Vec<&'a TestCase> {
     let base = |n: &'a str| n.split(['[', '(']).next().unwrap_or_default().trim_end();
+    // What a case name holds before `test`: `` when it starts with it.
+    let prefix = |n: &'a str| {
+        [n, base(n)]
+            .into_iter()
+            .find_map(|n| n.strip_suffix(test))
+            .filter(|h| h.is_empty() || h.ends_with([':', '.', ' ', '/']))
+            .unwrap_or_default()
+    };
     let named: Vec<&TestCase> = in_file
         .iter()
         .copied()
         .filter(|c| names_test(&c.name, test) || names_test(base(&c.name), test))
         .collect();
     let shortest = named.iter().map(|c| base(&c.name).len()).min();
+    let closest: Vec<&str> = named
+        .iter()
+        .filter(|c| Some(base(&c.name).len()) == shortest)
+        .map(|c| prefix(&c.name))
+        .collect();
     named
         .into_iter()
-        .filter(|c| Some(base(&c.name).len()) == shortest)
+        .filter(|c| {
+            Some(base(&c.name).len()) == shortest
+                || !closest.iter().any(|p| prefix(&c.name).starts_with(p))
+        })
         .collect()
 }
 
@@ -423,6 +473,15 @@ mod tests {
         assert_eq!(
             names(&["auth user logs in", "auth logs in"], "logs in"),
             ["auth logs in"]
+        );
+        // Namesakes in other groups may be the cited test: all count.
+        assert_eq!(
+            names(&["a::works", "bb::works"], "works"),
+            ["a::works", "bb::works"]
+        );
+        assert_eq!(
+            names(&["user saves", "admin saves"], "saves"),
+            ["user saves", "admin saves"]
         );
         assert_eq!(
             names(&["t[1]", "t[2]", "suite t"], "t"),

@@ -209,8 +209,8 @@ a case whose `file` attribute is the cited file's path, or a `/`-bounded suffix 
 (so a nested class or a pytest test class still names its file). Within a file, each citation is joined \
 to its own test where it can be: the test named on the citation's line or on the first line under it past attributes \
 and decorators (`fn`, `def`, `func`, `fun` or `void` NAME, or `it(\"…\")` / `test(\"…\")`); citations stacked on \
-consecutive lines share the test under the last. Its cases are those whose `name` is NAME, ends with it after `::`, \
-`.`, `/` or a space, or adds parameters (`NAME[1]`, `NAME()`, `NAME/sub`), keeping the shortest such names. When the \
+consecutive comment lines share the test under the last. Its cases are those whose `name` is NAME, ends with it after `::`, \
+`.`, `/` or a space, or adds parameters (`NAME[1]`, `NAME()`, `NAME/sub`), keeping the shortest such names and any longer one under another group's prefix (`admin saves` beside `user saves`). When the \
 line is a group (`describe(`, `mod`, `class`) or no case names the test, every case of the file counts, and a failure \
 says \"matched by file\". A failing case is an error. No matching \
 case, or only skipped ones, is a warning. A passing case and no failing one proves the spec. Specs no test cites are \
