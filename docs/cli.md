@@ -335,7 +335,7 @@ Prints the ID `lid_add_spec` would assign next in the segment, for example `TASK
 lidc refs <ID>… [--kind code|test|spec|other]
 ```
 
-Lists every citation of the given spec IDs: `@spec` comments and JSON `spec_ids` entries, with the same exclusions as `lidc check` (string literals, nested LID projects, ignored files). IDs are case-insensitive. Text output groups the citations by ID as `kind  file:line`. `--json` prints an array of `{id, file, line, kind, defined}`. `defined` is `false` for an ID that no spec file defines, whose citations are exactly what `reverse-orphan` reports. A string that is not a valid spec ID is an error.
+Lists every citation of the given spec IDs: `@spec` comments and JSON `spec_ids` entries, with the same exclusions as `lidc check` (string literals, nested LID projects, ignored files). IDs are case-insensitive. Text output groups the citations by ID as `kind  file:line`. `--json` prints an array of `{id, file, line, kind, defined}`. `defined` is `false` for an ID that no spec file defines; those of its citations with kind `code` or `test` are exactly what `reverse-orphan` reports. A string that is not a valid spec ID is an error.
 
 ## lidc explain
 

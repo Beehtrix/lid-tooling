@@ -757,6 +757,29 @@ fn cli_refs_reports_kinds_and_skips_false_citations() {
             ),
         ]
     );
+    let out = cli::run(&[
+        "--root", root, "--json", "refs", "task-001", "--kind", "test",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let got: Vec<(&str, &str, &str, bool)> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["id"].as_str().unwrap(),
+                e["file"].as_str().unwrap(),
+                e["kind"].as_str().unwrap(),
+                e["defined"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(got, [("TASK-001", "tests/t.rs", "test", true)]);
     assert_eq!(
         cli::run(&["--root", root, "refs", "nope"]).status.code(),
         Some(2)
