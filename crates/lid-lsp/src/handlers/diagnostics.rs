@@ -431,6 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn spec_file_mentions_do_not_count_as_citations() {
+        let spec_file = &["docs/intent/x/x-specs.md"];
+        let mut open = repo_with_spec_and_citations("AUTH-001", SpecStatus::Open, spec_file);
+        open.citations[0].kind = CitationKind::Spec;
+        let found = diagnostics_for_spec_buffer(&open, spec_path(), "- [ ] **AUTH-001**: x\n");
+        assert_eq!(found.len(), 0, "{found:?}");
+
+        let mut implemented =
+            repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, spec_file);
+        implemented.citations[0].kind = CitationKind::Spec;
+        let found =
+            diagnostics_for_spec_buffer(&implemented, spec_path(), "- [x] **AUTH-001**: x\n");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found[0].code,
+            Some(NumberOrString::String("coverage".into()))
+        );
+    }
+
+    #[test]
     fn code_citations_alone_do_not_cover_an_implemented_spec() {
         let mut repo =
             repo_with_spec_and_citations("AUTH-001", SpecStatus::Implemented, &["src/auth.rs"]);
