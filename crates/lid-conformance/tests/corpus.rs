@@ -4,12 +4,12 @@
 //! Every directory under `LID_CORPUS` that holds a `docs/arrows/index.yaml`
 //! is a project. Hard failures (the test fails): a project lidc cannot load,
 //! surfaces that disagree, or query commands that disagree with their MCP
-//! twins. A project lidc refuses for its `schema_version` is skipped, as is
-//! one named in `LID_CORPUS/.lid-corpus-skip` (one `name  reason` per line,
+//! twins. A project lidc refuses for a `schema_version` older than 2 is
+//! skipped, as is one named in `LID_CORPUS/.lid-corpus-skip` (one `name  reason` per line,
 //! `#` comments): a known-malformed index. A `` `code span` `` in the reason
 //! pins the error the entry is for; a listed project refused for anything
 //! else fails, and so does an entry no refused project used. Any other load
-//! error is a regression. Differences between the reference model and lid-core are listed for
+//! error is a regression, and so is a run where every project was skipped. Differences between the reference model and lid-core are listed for
 //! triage, since real projects use inputs the model does not cover
 //! (`.gitignore`, arrow-doc `### Tests` / `### Code` declarations).
 //! The report goes to `target/corpus-report.md`.
@@ -113,7 +113,12 @@ fn classify_refusal(name: &str, msg: &str, skips: &BTreeMap<String, Skip>) -> Re
             _ => Refusal::Skip(skip.reason.clone()),
         };
     }
-    if msg.contains("schema_version") && msg.contains("is not supported") {
+    let older = regex::Regex::new(r"schema_version (\d+) is not supported")
+        .expect("valid regex")
+        .captures(msg)
+        .and_then(|c| c[1].parse::<u32>().ok())
+        .is_some_and(|found| found < OLDEST_LOADABLE_SCHEMA);
+    if older {
         return Refusal::Skip("unsupported schema_version".to_owned());
     }
     Refusal::Fail
@@ -154,6 +159,10 @@ fn relative(root: &Path, mut v: Value) -> Value {
     v
 }
 
+/// The oldest `schema_version` lidc must load. Only a refusal of an older one
+/// is skipped: a refusal of this one or newer is lidc losing support.
+const OLDEST_LOADABLE_SCHEMA: u32 = 2;
+
 #[test]
 #[ignore = "field test: set LID_CORPUS to a directory of real LID projects"]
 fn real_projects_load_and_every_surface_agrees() {
@@ -172,6 +181,7 @@ fn real_projects_load_and_every_surface_agrees() {
     );
     let mut used_skips = BTreeSet::new();
     let mut model_notes = String::new();
+    let mut checked = 0usize;
 
     for root in &roots {
         let name = skip_key(
@@ -217,6 +227,7 @@ fn real_projects_load_and_every_surface_agrees() {
             writeln!(report, "| {name} | **FAILED** | | | | | | | | |").unwrap();
             continue;
         }
+        checked += 1;
         let repo = lid_core::LidRepo::discover(root).unwrap();
         let by = |s: &str| check["summary"]["by_severity"][s].as_u64().unwrap_or(0);
 
@@ -392,6 +403,11 @@ fn real_projects_load_and_every_surface_agrees() {
     std::fs::write(&out, &report).unwrap();
     eprintln!("{report}");
     assert!(
+        checked > 0 || !hard.is_empty(),
+        "every project was skipped; see {}",
+        out.display()
+    );
+    assert!(
         hard.is_empty(),
         "{} hard failures; see {}",
         hard.len(),
@@ -432,7 +448,7 @@ fn a_listed_refusal_is_skipped_only_for_the_error_it_pins() {
         Refusal::Skip(_)
     ));
     assert!(matches!(
-        classify_refusal("c", "schema_version 9 is not supported", &skips),
+        classify_refusal("c", "schema_version 1 is not supported", &skips),
         Refusal::Skip(_)
     ));
     assert_eq!(classify_refusal("c", "bad yaml", &skips), Refusal::Fail);
@@ -443,4 +459,41 @@ fn skip_entries_no_refused_project_used_are_stale() {
     let skips = parse_skips(SKIP_FILE);
     let used = BTreeSet::from(["team/a".to_owned()]);
     assert_eq!(stale_skips(&skips, &used), ["b"]);
+}
+
+fn unsupported(found: u32, supported: &'static [u32]) -> String {
+    lid_core::LidError::UnsupportedSchemaVersion { found, supported }.to_string()
+}
+
+#[test]
+fn refusal_of_an_older_schema_version_is_skipped() {
+    let msg = unsupported(1, &[2]);
+    assert_eq!(
+        classify_refusal("p", &msg, &BTreeMap::new()),
+        Refusal::Skip("unsupported schema_version".to_owned())
+    );
+}
+
+#[test]
+fn refusal_of_a_version_lidc_should_read_is_a_hard_failure() {
+    let msg = unsupported(2, &[3]);
+    assert_eq!(classify_refusal("p", &msg, &BTreeMap::new()), Refusal::Fail);
+}
+
+#[test]
+fn other_refusals_fail_unless_the_project_is_listed() {
+    let skips = parse_skips("p3 broken yaml\n");
+    assert_eq!(classify_refusal("p1", "bad yaml", &skips), Refusal::Fail);
+    assert_eq!(
+        classify_refusal("p3", "bad yaml", &skips),
+        Refusal::Skip("broken yaml".to_owned())
+    );
+}
+
+#[test]
+fn skip_file_has_comments_blank_lines_and_a_default_reason() {
+    let skips = parse_skips("# c\n\np3 broken yaml\nq\n");
+    assert_eq!(skips.keys().collect::<Vec<_>>(), ["p3", "q"]);
+    assert_eq!(skips["p3"].reason, "broken yaml");
+    assert_eq!(skips["q"].reason, "listed");
 }
