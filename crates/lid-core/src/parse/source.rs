@@ -575,6 +575,30 @@ enum SingleQuote {
     Plain,
 }
 
+/// The raw string forms of a language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawStrings {
+    None,
+    /// `r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`: closed only by a `"` followed
+    /// by as many `#` as opened them.
+    Rust,
+    /// C# `@"…"`, `$@"…"`, `@$"…"`: closed by a `"` that is not doubled.
+    Verbatim,
+    /// C++ `R"delim(…)delim"`, with an optional `u8`, `u`, `U` or `L` prefix.
+    Cpp,
+}
+
+/// What closes a raw string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawClose {
+    /// A `"` followed by this many `#`.
+    Hashes(usize),
+    /// A `"` that is not doubled.
+    Verbatim,
+    /// `)`, the first `len` bytes of the delimiter (at most 16), then `"`.
+    Delimiter([u8; 16], usize),
+}
+
 /// The comment and string syntax a line is scanned with.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent per-language traits, in static tables
@@ -584,9 +608,8 @@ struct CommentSyntax {
     /// is `*` (not `*/`) continues one.
     block_comments: bool,
     single_quote: SingleQuote,
-    /// Rust raw strings (`r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`): no escapes, and
-    /// closed only by a `"` followed by as many `#` as opened them.
-    raw_strings: bool,
+    /// Which raw strings (no escapes, and free to span lines) the language has.
+    raw_strings: RawStrings,
     /// `"""` (and `'''` where `'` delimits strings) opens a string that
     /// only the same triple closes: Python, Kotlin, Scala, Swift, Java, Groovy.
     triple_quotes: bool,
@@ -626,9 +649,9 @@ static C_LIKE: CommentSyntax = CommentSyntax {
     line_openers: &["//"],
     block_comments: true,
     single_quote: SingleQuote::CharLiteral,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: true,
-    multi_line: b"`",
+    multi_line: b"",
     docstrings: false,
     templates: false,
     escape: Some(b'\\'),
@@ -636,11 +659,26 @@ static C_LIKE: CommentSyntax = CommentSyntax {
     code_escapes: false,
 };
 
+static GO: CommentSyntax = CommentSyntax {
+    multi_line: b"`",
+    ..C_LIKE
+};
+
+static CSHARP: CommentSyntax = CommentSyntax {
+    raw_strings: RawStrings::Verbatim,
+    ..C_LIKE
+};
+
+static CPP: CommentSyntax = CommentSyntax {
+    raw_strings: RawStrings::Cpp,
+    ..C_LIKE
+};
+
 static RUST: CommentSyntax = CommentSyntax {
     line_openers: &["//"],
     block_comments: true,
     single_quote: SingleQuote::CharLiteral,
-    raw_strings: true,
+    raw_strings: RawStrings::Rust,
     triple_quotes: false,
     multi_line: b"\"",
     docstrings: false,
@@ -654,7 +692,7 @@ static JS_LIKE: CommentSyntax = CommentSyntax {
     line_openers: &["//"],
     block_comments: true,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: true,
     multi_line: b"`",
     docstrings: false,
@@ -668,7 +706,7 @@ static HASH: CommentSyntax = CommentSyntax {
     line_openers: &["#"],
     block_comments: false,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: true,
     multi_line: b"\"",
     docstrings: true,
@@ -693,7 +731,7 @@ static ZIG: CommentSyntax = CommentSyntax {
     line_openers: &["//"],
     block_comments: false,
     single_quote: SingleQuote::CharLiteral,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"",
     docstrings: false,
@@ -707,7 +745,7 @@ static PHP: CommentSyntax = CommentSyntax {
     line_openers: &["//", "#"],
     block_comments: true,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"\"",
     docstrings: false,
@@ -721,7 +759,7 @@ static HCL: CommentSyntax = CommentSyntax {
     line_openers: &["#", "//"],
     block_comments: true,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"",
     docstrings: false,
@@ -735,7 +773,7 @@ static SQL: CommentSyntax = CommentSyntax {
     line_openers: &["--"],
     block_comments: true,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"",
     docstrings: false,
@@ -749,7 +787,7 @@ static LUA: CommentSyntax = CommentSyntax {
     line_openers: &["--"],
     block_comments: false,
     single_quote: SingleQuote::String,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"",
     docstrings: false,
@@ -764,7 +802,7 @@ static HASKELL: CommentSyntax = CommentSyntax {
     line_openers: &["--"],
     block_comments: false,
     single_quote: SingleQuote::CharLiteral,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"",
     docstrings: false,
@@ -778,7 +816,7 @@ static LISP: CommentSyntax = CommentSyntax {
     line_openers: &[";"],
     block_comments: false,
     single_quote: SingleQuote::Plain,
-    raw_strings: false,
+    raw_strings: RawStrings::None,
     triple_quotes: false,
     multi_line: b"\"",
     docstrings: false,
@@ -806,8 +844,10 @@ pub const CODE_EXTENSIONS: &[&str] = &[
 fn comment_syntax_for(path: &Path) -> Option<&'static CommentSyntax> {
     match path.extension().and_then(|e| e.to_str())? {
         "rs" => Some(&RUST),
-        "go" | "java" | "scala" | "sc" | "sbt" | "kt" | "kts" | "swift" | "cs" | "cpp" | "c"
-        | "h" | "hpp" => Some(&C_LIKE),
+        "go" => Some(&GO),
+        "java" | "scala" | "sc" | "sbt" | "kt" | "kts" | "swift" => Some(&C_LIKE),
+        "cs" => Some(&CSHARP),
+        "cpp" | "c" | "h" | "hpp" => Some(&CPP),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" | "proto" | "dart"
         | "groovy" | "gradle" => Some(&JS_LIKE),
         // fish keeps `\` escapes inside `'…'`, as the Python rules do.
@@ -836,8 +876,8 @@ enum Carry {
     Triple(u8),
     /// Inside a docstring opened by this triple quote.
     Docstring(u8),
-    /// Inside a Rust raw string opened with this many `#`.
-    Raw(usize),
+    /// Inside a raw string that this closes.
+    Raw(RawClose),
     /// Inside a `/* */` comment.
     Block,
 }
@@ -888,7 +928,7 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
             None => return CommentParts::tail(scan_code(bytes, 0, syntax, &mut Carry::Code)),
         },
         Carry::Triple(q) => find(bytes, 0, &[q, q, q]).map(|k| k + 3),
-        Carry::Raw(hashes) => raw_string_close(bytes, 0, hashes),
+        Carry::Raw(close) => raw_string_close(bytes, 0, close),
     };
     let Some(from) = closed else {
         return CommentParts::default();
@@ -933,11 +973,9 @@ fn scan_code(
             i = k + 2;
             continue;
         }
-        if syntax.raw_strings
-            && let Some((body, hashes)) = raw_string_open(bytes, i)
-        {
-            let Some(end) = raw_string_close(bytes, body, hashes) else {
-                *carry = Carry::Raw(hashes);
+        if let Some((body, close)) = raw_string_open(bytes, i, syntax.raw_strings) {
+            let Some(end) = raw_string_close(bytes, body, close) else {
+                *carry = Carry::Raw(close);
                 return first;
             };
             i = end;
@@ -1120,41 +1158,90 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|k| from + k)
 }
 
-/// Where the body of the Rust raw string starting at `i` begins (`r"…"`,
-/// `r#"…"#`, `br"…"`, `cr"…"`), and how many `#` close it. `None` when no raw
-/// string starts there, including when the `r` ends an identifier
-/// (`for"`).
-fn raw_string_open(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
+/// Where the body of the raw string starting at `i` begins, and what
+/// closes it. `None` when no raw string of the `kind` starts there,
+/// including when the prefix ends an identifier (`for"`, `FOOR"`).
+fn raw_string_open(bytes: &[u8], i: usize, kind: RawStrings) -> Option<(usize, RawClose)> {
     let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    if i > 0 && ident(bytes[i - 1]) {
+    if kind == RawStrings::None || (i > 0 && ident(bytes[i - 1])) {
         return None;
     }
-    let mut j = i;
-    if matches!(bytes.get(j), Some(b'b' | b'c')) {
-        j += 1;
+    let rest = &bytes[i..];
+    match kind {
+        RawStrings::None => None,
+        RawStrings::Rust => {
+            let mut j = i;
+            if matches!(bytes.get(j), Some(b'b' | b'c')) {
+                j += 1;
+            }
+            if bytes.get(j) != Some(&b'r') {
+                return None;
+            }
+            j += 1;
+            let hashes = bytes[j..].iter().take_while(|&&b| b == b'#').count();
+            j += hashes;
+            if bytes.get(j) != Some(&b'"') {
+                return None;
+            }
+            Some((j + 1, RawClose::Hashes(hashes)))
+        }
+        RawStrings::Verbatim => [&b"@\""[..], b"$@\"", b"@$\""]
+            .iter()
+            .find(|p| rest.starts_with(p))
+            .map(|p| (i + p.len(), RawClose::Verbatim)),
+        RawStrings::Cpp => {
+            let prefix = [&b"u8R\""[..], b"uR\"", b"UR\"", b"LR\"", b"R\""]
+                .iter()
+                .find(|p| rest.starts_with(p))?
+                .len();
+            let open = i + prefix;
+            let len = bytes[open..].iter().take(17).position(|&b| b == b'(')?;
+            let delim = &bytes[open..open + len];
+            if delim
+                .iter()
+                .any(|&b| b.is_ascii_whitespace() || matches!(b, b')' | b'\\' | b'"'))
+            {
+                return None;
+            }
+            let mut stored = [0u8; 16];
+            stored[..len].copy_from_slice(delim);
+            Some((open + len + 1, RawClose::Delimiter(stored, len)))
+        }
     }
-    if bytes.get(j) != Some(&b'r') {
-        return None;
-    }
-    j += 1;
-    let hashes = bytes[j..].iter().take_while(|&&b| b == b'#').count();
-    j += hashes;
-    if bytes.get(j) != Some(&b'"') {
-        return None;
-    }
-    Some((j + 1, hashes))
 }
 
-/// The index just past the `"` and `hashes` `#` that close a raw string
-/// whose body starts at `from`, if the line has them.
-fn raw_string_close(bytes: &[u8], from: usize, hashes: usize) -> Option<usize> {
-    (from..bytes.len()).find_map(|j| {
-        let closes = bytes[j] == b'"'
-            && bytes
-                .get(j + 1..j + 1 + hashes)
-                .is_some_and(|h| h.iter().all(|&b| b == b'#'));
-        closes.then_some(j + 1 + hashes)
-    })
+/// The index just past what `close` looks for in a raw string whose body
+/// starts at `from`, if the line has it.
+fn raw_string_close(bytes: &[u8], from: usize, close: RawClose) -> Option<usize> {
+    match close {
+        RawClose::Hashes(hashes) => (from..bytes.len()).find_map(|j| {
+            let closes = bytes[j] == b'"'
+                && bytes
+                    .get(j + 1..j + 1 + hashes)
+                    .is_some_and(|h| h.iter().all(|&b| b == b'#'));
+            closes.then_some(j + 1 + hashes)
+        }),
+        RawClose::Verbatim => {
+            let mut j = from;
+            while j < bytes.len() {
+                if bytes[j] == b'"' {
+                    if bytes.get(j + 1) != Some(&b'"') {
+                        return Some(j + 1);
+                    }
+                    j += 1;
+                }
+                j += 1;
+            }
+            None
+        }
+        RawClose::Delimiter(stored, len) => {
+            let mut needle = Vec::with_capacity(len + 2);
+            needle.push(b')');
+            needle.extend_from_slice(&stored[..len]);
+            needle.push(b'"');
+            find(bytes, from, &needle).map(|k| k + needle.len())
+        }
+    }
 }
 
 /// Length in bytes of the char literal `rest` starts with (`'x'`,
@@ -2644,6 +2731,99 @@ mod multi_line_tests {
         );
         assert_eq!(
             cited("a.go", "s := \"unterminated\n// @spec A-001\n"),
+            [(1, "A-001".to_owned())]
+        );
+        // Not a regex: only the quote table keeps this from carrying.
+        assert_eq!(
+            cited("a.js", "const s = \"oops;\n// @spec A-001\n"),
+            [(1, "A-001".to_owned())]
+        );
+    }
+
+    #[test]
+    fn multi_line_quotes_per_language() {
+        let carries = [
+            ("rs", "s = \"a\n// @spec A-001\n\"\n"),
+            ("py", "s = \"a\n# @spec A-001\n\"\n"),
+            ("php", "s = \"a\n// @spec A-001\n\"\n"),
+            ("clj", "s = \"a\n; @spec A-001\n\"\n"),
+            ("go", "s = `a\n// @spec A-001\n`\n"),
+            ("ts", "s = `a\n// @spec A-001\n`\n"),
+        ];
+        for (ext, text) in carries {
+            assert_eq!(cited(&format!("a.{ext}"), text), [], "{ext}");
+        }
+        let ends_with_line = [
+            ("java", "//"),
+            ("cs", "//"),
+            ("cpp", "//"),
+            ("zig", "//"),
+            ("tf", "#"),
+            ("sql", "--"),
+            ("lua", "--"),
+            ("hs", "--"),
+        ];
+        for (ext, opener) in ends_with_line {
+            let text = format!("s = \"a\n{opener} @spec A-001\n");
+            assert_eq!(
+                cited(&format!("a.{ext}"), &text),
+                [(1, "A-001".to_owned())],
+                "{ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_backtick_carries_only_in_go_and_javascript() {
+        assert_eq!(
+            cited("a.kt", "val `x = 1\n// @spec A-001\n"),
+            [(1, "A-001".to_owned())]
+        );
+        assert_eq!(
+            cited(
+                "a.java",
+                "int x = 1; // ok\nchar c = 0; ` \n// @spec A-001\n"
+            ),
+            [(2, "A-001".to_owned())]
+        );
+        assert_eq!(cited("a.go", "s := `x\n// @spec A-001\n"), []);
+    }
+
+    #[test]
+    fn csharp_verbatim_and_cpp_raw_strings_span_lines() {
+        let cases = [
+            (
+                "a.cs",
+                "var src = @\"\n// @spec A-001\n\";\n// @spec A-002\n",
+            ),
+            (
+                "a.cs",
+                "var src = $@\"a \"\"q\"\" \\\n// @spec A-001\n\";\n// @spec A-002\n",
+            ),
+            (
+                "a.cpp",
+                "auto s = R\"(\n// @spec A-001\n)\";\n// @spec A-002\n",
+            ),
+            (
+                "a.hpp",
+                "auto s = u8R\"x(\n)\"\n// @spec A-001\n)x\";\n// @spec A-002\n",
+            ),
+        ];
+        for (path, text) in cases {
+            let last = text.lines().count() - 1;
+            assert_eq!(
+                cited(path, text),
+                [(last, "A-002".to_owned())],
+                "{path}: {text:?}"
+            );
+        }
+        // Not a raw string: the `R` ends an identifier, and `@` alone is code.
+        assert_eq!(
+            cited("a.cpp", "FOOR\"(\";\n// @spec A-001\n"),
+            [(1, "A-001".to_owned())]
+        );
+        assert_eq!(
+            cited("a.cs", "var @class = 1; // ok\n// @spec A-001\n"),
             [(1, "A-001".to_owned())]
         );
     }
