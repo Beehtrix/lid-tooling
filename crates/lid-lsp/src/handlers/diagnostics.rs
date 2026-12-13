@@ -26,7 +26,7 @@ use super::workspace_diagnostics::finding_to_diagnostic;
 use lid_core::checks::{Finding, coverage, reverse_orphan, spec_status_counts};
 use lid_core::model::{CitationKind, SpecStatus};
 use lid_core::parse::markdown::spec_line_matches;
-use lid_core::parse::source::{PathClassifier, find_citations_in_text};
+use lid_core::parse::source::{PathClassifier, find_citations_in_text, in_nested_project};
 use lid_core::{LidRepo, SpecId};
 use tower_lsp::lsp_types::{Diagnostic, Range};
 
@@ -64,10 +64,14 @@ fn to_diagnostics(repo: &LidRepo, findings: Vec<(Finding, Range)>) -> Vec<Diagno
 /// the repository's known spec IDs.
 ///
 /// Empty result when the buffer has no citations, every cited ID is
-/// defined, or the file is not code or a test (a `@spec` mention in
-/// documentation is an example, as `lid-core` treats it).
+/// defined, the file is not code or a test (a `@spec` mention in
+/// documentation is an example, as `lid-core` treats it), or the file
+/// belongs to a nested LID project (which the workspace scan skips).
 #[must_use]
 pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Diagnostic> {
+    if in_nested_project(&repo.root, path) {
+        return Vec::new();
+    }
     let rel = path.strip_prefix(&repo.root).unwrap_or(path);
     if !PathClassifier::from_arrow_docs(&repo.arrow_docs)
         .classify(rel)
@@ -600,5 +604,22 @@ mod tests {
             diagnostics_for_spec_buffer(&repo, spec_path(), "- [x] **AUTH-001**: café — text\n");
         let r = diags[0].range;
         assert_eq!((r.start.character, r.end.character), (8, 16));
+    }
+
+    #[test]
+    fn a_buffer_inside_a_nested_lid_project_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("tests/fixtures/inner");
+        std::fs::create_dir_all(inner.join("docs/arrows")).unwrap();
+        std::fs::write(inner.join("docs/arrows/index.yaml"), "schema_version: 1\n").unwrap();
+        let mut repo = repo_with_spec("AUTH-001");
+        repo.root = dir.path().to_path_buf();
+        let path = inner.join("tests/t.rs");
+        let diags = diagnostics_for_buffer(&repo, &path, "// @spec INNER-001\n");
+        assert!(diags.is_empty(), "nested-project buffer flagged: {diags:?}");
+        // The outer project's own files are still checked.
+        let outer = dir.path().join("tests/t.rs");
+        let diags = diagnostics_for_buffer(&repo, &outer, "// @spec INNER-001\n");
+        assert_eq!(diags.len(), 1, "outer buffer not flagged: {diags:?}");
     }
 }

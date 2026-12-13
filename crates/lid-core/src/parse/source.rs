@@ -139,6 +139,26 @@ fn declared_paths<'a>(bullets: impl Iterator<Item = &'a String>) -> Vec<PathBuf>
         .collect()
 }
 
+/// A directory with its own `docs/arrows/index.yaml` is another LID
+/// project (a test fixture, a vendored example): its citations are its own.
+fn is_lid_project(dir: &Path) -> bool {
+    dir.join("docs/arrows/index.yaml").is_file()
+}
+
+/// Whether `path` lies inside a LID project nested below `root`: some
+/// directory strictly between them holds its own `docs/arrows/index.yaml`.
+/// [`scan_path_with`] skips such files; a front end that checks one file
+/// on its own must skip them too. A `path` outside `root` is not nested.
+#[must_use]
+pub fn in_nested_project(root: &Path, path: &Path) -> bool {
+    path.parent().is_some_and(|parent| {
+        parent
+            .ancestors()
+            .take_while(|dir| *dir != root && dir.starts_with(root))
+            .any(is_lid_project)
+    })
+}
+
 /// Walk `root` and collect every `@spec` citation in source files, with
 /// the built-in conventions deciding each citation's kind.
 ///
@@ -161,14 +181,12 @@ pub fn scan_path(root: &Path) -> Vec<SpecCitation> {
 #[must_use]
 pub fn scan_path_with(root: &Path, classifier: &PathClassifier) -> Vec<SpecCitation> {
     let mut out = Vec::new();
-    // A directory with its own `docs/arrows/index.yaml` is another LID
-    // project (a test fixture, a vendored example): its citations are its own.
     let root_buf = root.to_path_buf();
     let walk = WalkBuilder::new(root)
         .filter_entry(move |e| {
             e.path() == root_buf
                 || !e.file_type().is_some_and(|t| t.is_dir())
-                || !e.path().join("docs/arrows/index.yaml").is_file()
+                || !is_lid_project(e.path())
         })
         .build();
     for result in walk {
