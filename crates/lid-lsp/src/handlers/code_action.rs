@@ -28,7 +28,7 @@ use super::rename::read_path;
 use lid_core::fix;
 use lid_core::model::SpecStatus;
 use lid_core::parse::markdown::{
-    append_spec_line_edit, render_spec_line, spec_line_matches, status_marker,
+    append_spec_line_edit, raised_next_line, render_spec_line, spec_line_matches, status_marker,
 };
 use lid_core::parse::source::find_citations_in_text;
 use lid_core::{CheckId, DocStore, LidRepo, SpecId};
@@ -147,7 +147,7 @@ fn add_spec_actions(
     buffers
         .into_iter()
         .filter_map(|(file, (target, content))| {
-            let edit = append_edit(&content, &id)?;
+            let edits = append_edits(&content, &id)?;
             let rel = file
                 .path
                 .strip_prefix(&repo.root)
@@ -158,15 +158,17 @@ fn add_spec_actions(
                 format!("Add {id} to {rel}"),
                 diag,
                 target,
-                edit,
+                edits,
                 preferred,
             ))
         })
         .collect()
 }
 
-/// The edit appending an open `id` line to a spec file's current `content`.
-fn append_edit(content: &str, id: &SpecId) -> Option<TextEdit> {
+/// The edits appending an open `id` line to a spec file's current `content`
+/// and, as `lid_add_spec` does, raising its `next:` mark past `id`. A `next:`
+/// that is not a whole number is left for the user to correct.
+fn append_edits(content: &str, id: &SpecId) -> Option<Vec<TextEdit>> {
     let (line_idx, new_text) = append_spec_line_edit(
         content,
         &render_spec_line(id, SpecStatus::Open, PLACEHOLDER),
@@ -176,10 +178,19 @@ fn append_edit(content: &str, id: &SpecId) -> Option<TextEdit> {
         line: u32::try_from(line_idx).ok()?,
         character: byte_to_utf16(line, line.len()),
     };
-    Some(TextEdit {
+    let mut edits = vec![TextEdit {
         range: Range { start: at, end: at },
         new_text,
-    })
+    }];
+    if let Ok(Some((idx, next_line))) = raised_next_line(content, id) {
+        let old = content.lines().nth(idx)?;
+        let line = u32::try_from(idx).ok()?;
+        edits.push(TextEdit {
+            range: byte_range_to_lsp_range(line, old, &(0..old.len())),
+            new_text: next_line,
+        });
+    }
+    Some(edits)
 }
 
 /// "Mark ID <to>" on the spec line at `line_idx`, when the diagnostic still
@@ -209,7 +220,7 @@ fn mark_action(
         format!("Mark {} {verb}", m.id),
         diag,
         uri.clone(),
-        edit,
+        vec![edit],
         true,
     ))
 }
@@ -218,7 +229,7 @@ fn quick_fix(
     title: String,
     diag: &Diagnostic,
     target: Url,
-    edit: TextEdit,
+    edits: Vec<TextEdit>,
     preferred: bool,
 ) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
@@ -226,7 +237,7 @@ fn quick_fix(
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diag.clone()]),
         edit: Some(WorkspaceEdit {
-            changes: Some(HashMap::from([(target, vec![edit])])),
+            changes: Some(HashMap::from([(target, edits)])),
             ..WorkspaceEdit::default()
         }),
         is_preferred: preferred.then_some(true),
@@ -389,6 +400,38 @@ mod tests {
         assert_eq!(
             edit.new_text,
             "- [ ] **AUTH-999**: TODO: describe the requirement\n"
+        );
+    }
+
+    #[test]
+    fn adding_past_next_raises_it() {
+        let content = "---\nnext: 5\n---\n# auth\n\n- [x] **AUTH-001**: a\n";
+        let (_d, repo) = repo_with(&[(AUTH, None, content)]);
+        let src = "// @spec AUTH-009\n";
+        let out = code_actions(
+            &repo,
+            &DocStore::new(),
+            &src_uri(&repo),
+            src,
+            &[diag("reverse-orphan", 0, 9, 17)],
+        );
+        let [CodeActionOrCommand::CodeAction(a)] = out.as_slice() else {
+            panic!("expected one code action: {out:?}");
+        };
+        let changes = a.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        let edits = &changes[&uri(&repo.root.join(AUTH))];
+        assert_eq!(
+            edits,
+            &vec![
+                TextEdit {
+                    range: at(6, 0),
+                    new_text: format!("- [ ] **AUTH-009**: {PLACEHOLDER}\n"),
+                },
+                TextEdit {
+                    range: span(1, 0, 7),
+                    new_text: "next: 10".into(),
+                },
+            ]
         );
     }
 

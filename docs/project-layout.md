@@ -329,7 +329,7 @@ An ID belongs to the spec file whose effective prefix is the longest one it star
 
 ### Next ID
 
-The optional frontmatter `next: <n>` records the highest number issued so far plus one, so an ID that was deleted is not offered again: "Deleted IDs are not reused". `lid_next_spec_id` and editor completion never offer a number below it, and `lid_add_spec` moves it past the number it adds. Without it, the next ID is one past the highest number in use with that prefix anywhere in the project. Nested prefixes count separately (`AUTH-UI-003` does not raise the next `AUTH` number), the number keeps the width of the existing IDs, and the first ID of a prefix is `-001`.
+The optional frontmatter `next: <n>` records the highest number issued so far plus one, so an ID that was deleted is not offered again: "Deleted IDs are not reused". `lid_next_spec_id` and editor completion never offer a number below it, and `lid_add_spec` and the editor's "Add ID" quick fix move it past the number they add. A `next:` that is not a whole number is an error for `lid_add_spec`, which then writes nothing. Without it, the next ID is one past the highest number in use with that prefix anywhere in the project. Nested prefixes count separately (`AUTH-UI-003` does not raise the next `AUTH` number), the number keeps the width of the existing IDs, and the first ID of a prefix is `-001`.
 
 ### LLD and implementing artifacts
 

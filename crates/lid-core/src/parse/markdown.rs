@@ -219,6 +219,46 @@ pub fn frontmatter_value(content: &str, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// How to keep `content`'s `next:` frontmatter mark above the number of `id`
+/// once `id` is added: the 0-based index of the `next:` line to replace and
+/// its new text, without the line ending. `Ok(None)` when nothing changes:
+/// no mark (read as [`frontmatter_value`] reads it), a mark already above the
+/// number, or an ID without a numeric tail. Shared by `lid_add_spec` and the
+/// LSP quick fix so both writers raise the mark the same way.
+///
+/// # Errors
+/// The mark's value when it is not a whole number, so a writer refuses
+/// rather than overwriting a high-water mark it cannot read.
+pub fn raised_next_line(
+    content: &str,
+    id: &SpecId,
+) -> std::result::Result<Option<(usize, String)>, String> {
+    let Some(n) = id
+        .as_str()
+        .rsplit_once('-')
+        .and_then(|(_, digits)| digits.parse::<u64>().ok())
+    else {
+        return Ok(None);
+    };
+    let mut lines = super::strip_bom(content).lines().enumerate();
+    if lines.next().is_none_or(|(_, l)| l.trim() != "---") {
+        return Ok(None);
+    }
+    let Some((idx, value)) = lines
+        .take_while(|(_, l)| l.trim() != "---")
+        .filter_map(|(i, l)| l.strip_prefix("next:").map(|v| (i, v.trim())))
+        .last()
+        .filter(|(_, v)| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+    match value.parse::<u64>() {
+        Ok(current) if current > n => Ok(None),
+        Ok(_) => Ok(Some((idx, format!("next: {}", n + 1)))),
+        Err(_) => Err(value.to_owned()),
+    }
+}
+
 /// Every spec line in `content` that Markdown renders as content, with its
 /// 0-based line index.
 ///

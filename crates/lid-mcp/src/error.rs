@@ -61,6 +61,7 @@ impl From<EditError> for McpToolError {
             e @ (EditError::InvalidDetail(_)
             | EditError::SectionNotFound(_)
             | EditError::InvalidSpecText(_)
+            | EditError::InvalidNext(_)
             | EditError::InvalidIndex(_)
             | EditError::InvalidRelation(_)
             | EditError::ConnectionNotFound { .. }

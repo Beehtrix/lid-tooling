@@ -35,6 +35,8 @@ pub enum EditError {
     SectionNotFound(String),
     #[error("invalid spec text: {0}")]
     InvalidSpecText(String),
+    #[error("the specs file's next: value {0:?} is not a whole number")]
+    InvalidNext(String),
     #[error("invalid relation: {0}")]
     InvalidRelation(String),
     #[error("malformed index.yaml: {0}")]
@@ -298,7 +300,8 @@ pub fn remove_connection(
 /// # Errors
 /// [`EditError::DuplicateSpec`], [`EditError::InvalidSpecText`] for empty or
 /// multi-line text, [`EditError::PrefixMismatch`] when the file declares a
-/// prefix the ID does not start with, or [`EditError::Io`].
+/// prefix the ID does not start with, [`EditError::InvalidNext`] when its
+/// `next:` mark is not a whole number, or [`EditError::Io`].
 pub fn add_spec(
     repo: &LidRepo,
     segment: &SegmentId,
@@ -400,7 +403,6 @@ pub fn add_spec_in(
     let prefix = derive_prefix_from_id(spec_id.as_str());
     ensure_within(&repo.root, &path)?;
     append_spec_line(&path, spec_id, text, prefix.as_deref(), section)?;
-    bump_next(&path, spec_id)?;
     Ok(format!(
         "added spec {} to {}",
         spec_id.as_str(),
@@ -651,7 +653,7 @@ fn append_spec_line(
             Some(name) => insert_in_section(&existing, name, &line)
                 .ok_or_else(|| EditError::SectionNotFound(name.to_owned()))?,
         };
-        atomic_write(path, &updated)?;
+        atomic_write(path, &raise_next(updated, spec_id)?)?;
         Ok(())
     } else {
         if let Some(name) = section {
@@ -708,38 +710,24 @@ fn insert_in_section(text: &str, name: &str, line: &str) -> Option<String> {
     Some(out)
 }
 
-/// Keep the specs file's `next:` frontmatter, when it has one, above the
-/// number just issued, so the ID is never offered again after a deletion.
-fn bump_next(path: &Path, spec_id: &SpecId) -> Result<(), std::io::Error> {
-    let Some((_, digits)) = spec_id.as_str().rsplit_once('-') else {
-        return Ok(());
+/// `text` with its `next:` frontmatter mark, when it has one, raised above
+/// the number of `spec_id`, so the ID is never offered again after a deletion.
+fn raise_next(text: String, spec_id: &SpecId) -> Result<String, EditError> {
+    let Some((idx, next_line)) =
+        markdown::raised_next_line(&text, spec_id).map_err(EditError::InvalidNext)?
+    else {
+        return Ok(text);
     };
-    let Ok(n) = digits.parse::<u64>() else {
-        return Ok(());
-    };
-    let text = std::fs::read_to_string(path)?;
-    let Some(current) = markdown::frontmatter_value(&text, "next") else {
-        return Ok(());
-    };
-    if current.parse::<u64>().is_ok_and(|c| c > n) {
-        return Ok(());
-    }
-    let mut in_frontmatter = false;
     let mut out = String::with_capacity(text.len());
     for (i, line) in text.split_inclusive('\n').enumerate() {
-        let bare = line.trim_end();
-        if bare == "---" {
-            in_frontmatter = i == 0;
-        } else if in_frontmatter && bare.starts_with("next:") {
-            let eol = &line[bare.len()..];
-            out.push_str("next: ");
-            out.push_str(&(n + 1).to_string());
-            out.push_str(eol);
-            continue;
+        if i == idx {
+            out.push_str(&next_line);
+            out.push_str(&line[line.trim_end_matches(['\n', '\r']).len()..]);
+        } else {
+            out.push_str(line);
         }
-        out.push_str(line);
     }
-    atomic_write(path, &out)
+    Ok(out)
 }
 
 /// `AUTH-UI-042` -> `AUTH-UI`: everything before a trailing numeric component.
@@ -1542,6 +1530,77 @@ mod tests {
     }
 
     // ── add_spec ────────────────────────────────────────────────────────────
+
+    /// Put `next: <next>` into the auth specs file's frontmatter (creating the
+    /// block when there is none), optionally behind a BOM and with CRLF ends.
+    fn with_next(repo: &LidRepo, next: &str, bom: bool, crlf: bool) -> PathBuf {
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let body = std::fs::read_to_string(&path).unwrap();
+        let body = body.strip_prefix("---\n").map_or_else(
+            || format!("---\nnext: {next}\n---\n{body}"),
+            |rest| format!("---\nnext: {next}\n{rest}"),
+        );
+        let body = if crlf {
+            body.replace('\n', "\r\n")
+        } else {
+            body
+        };
+        let body = if bom { format!("\u{feff}{body}") } else { body };
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn add_spec_bumps_next_in_bom_prefixed_file() {
+        let (_dir, repo) = fixture_repo();
+        let path = with_next(&repo, "40", true, false);
+        add_spec(&reload(&repo), &seg("auth"), &spec("AUTH-040"), "Forty.").unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.starts_with('\u{feff}'), "{after}");
+        assert!(after.contains("\nnext: 41\n"), "{after}");
+    }
+
+    #[test]
+    fn add_spec_bumps_next_keeping_crlf() {
+        let (_dir, repo) = fixture_repo();
+        let path = with_next(&repo, "40", false, true);
+        add_spec(&reload(&repo), &seg("auth"), &spec("AUTH-040"), "Forty.").unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("\r\nnext: 41\r\n"), "{after}");
+    }
+
+    #[test]
+    fn add_spec_refuses_malformed_next_and_writes_nothing() {
+        let (_dir, repo) = fixture_repo();
+        let path = with_next(&repo, "43 # keep", false, false);
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = add_spec(&reload(&repo), &seg("auth"), &spec("AUTH-005"), "Five.").unwrap_err();
+        assert!(
+            matches!(&err, EditError::InvalidNext(v) if v == "43 # keep"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn add_spec_below_next_leaves_mark() {
+        let (_dir, repo) = fixture_repo();
+        let path = with_next(&repo, "40", false, false);
+        add_spec(&reload(&repo), &seg("auth"), &spec("AUTH-010"), "Ten.").unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("\nnext: 40\n"), "{after}");
+    }
+
+    #[test]
+    fn add_spec_without_next_adds_no_key() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let before = std::fs::read_to_string(&path).unwrap();
+        add_spec(&repo, &seg("auth"), &spec("AUTH-005"), "Five.").unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("next:"), "{after}");
+        assert!(after.starts_with(&before), "{after}");
+    }
 
     #[test]
     fn add_spec_appends_open_line_to_segment_spec_file() {
