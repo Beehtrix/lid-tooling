@@ -356,6 +356,42 @@ fn impact_in_a_schema_1_project_maps_an_unlisted_suffixed_specs_file_by_name() {
     }
 }
 
+/// A schema-1 project whose `auth` arrow doc lists nothing: its unsuffixed
+/// `docs/specs/auth.md` and `docs/llds/auth.md` belong to it, as they do
+/// for writes.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_maps_an_unlisted_segment_named_specs_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+    );
+    write(root, "docs/arrows/auth.md", "# auth\n");
+    write(
+        root,
+        "docs/specs/auth.md",
+        "# auth\n\n- [x] **AUTH-001**: The system shall log in.\n",
+    );
+    write(root, "docs/llds/auth.md", "# Auth design\n");
+    write(root, "src/login.rs", "// @spec AUTH-001\nfn login() {}\n");
+    let repo = LidRepo::discover(root).unwrap();
+    assert!(repo.segment_spec_file("auth").is_some());
+    for file in ["docs/specs/auth.md", "docs/llds/auth.md", "src/login.rs"] {
+        let imp = repo.impact(&[PathBuf::from(file)], false);
+        assert_eq!(
+            imp.segments
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["auth"],
+            "{file}"
+        );
+    }
+}
+
 /// A note after a bare listed path ends at the path's first space.
 // @spec CLI-016
 #[test]

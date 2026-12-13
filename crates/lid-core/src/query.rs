@@ -200,12 +200,13 @@ impl LidRepo {
     }
 
     /// In the flat layout, the segment whose arrow doc lists `path` under
-    /// `### EARS` or `### LLD`.
+    /// `### EARS` or `### LLD`, else the segment `<seg>` that `path` is
+    /// `docs/specs/<seg>.md` or `docs/llds/<seg>.md` of.
     fn segment_listing(&self, path: &Path) -> Option<SegmentId> {
         if self.layout() == crate::repo::Layout::Flat {
             let file = self.absolute(path);
             let arrows = self.root.join("docs").join("arrows");
-            return self.index.arrows.iter().find_map(|(id, seg)| {
+            let listed = self.index.arrows.iter().find_map(|(id, seg)| {
                 let doc_path = arrows.join(&seg.detail);
                 let doc = self
                     .arrow_docs
@@ -218,6 +219,19 @@ impl LidRepo {
                     .filter_map(|raw| crate::parse::markdown::arrow_ref_path(raw))
                     .any(|rel| self.root.join(rel) == file)
                     .then(|| id.clone())
+            });
+            return listed.or_else(|| {
+                let docs = self.root.join("docs");
+                self.index
+                    .arrows
+                    .keys()
+                    .find(|id| {
+                        let name = format!("{id}.md");
+                        ["specs", "llds"]
+                            .iter()
+                            .any(|kind| docs.join(kind).join(&name) == file)
+                    })
+                    .cloned()
             });
         }
         None
