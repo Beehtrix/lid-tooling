@@ -140,15 +140,26 @@ async fn init_discover_status_over_protocol() {
 #[tokio::test]
 async fn tool_before_discover_reports_an_error_result() {
     let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
     let client = connect().await;
-    let result = call(
-        &client,
-        "lid_status",
-        json!({ "project_root": dir.path().to_string_lossy() }),
-    )
-    .await
-    .unwrap();
-    assert!(text(&result).starts_with("error:"), "{}", text(&result));
+    let calls = [
+        ("lid_status", json!({ "project_root": root })),
+        ("lid_discover", json!({ "path": root })),
+        ("lid_list_segments", json!({ "project_root": root })),
+        ("lid_list_specs", json!({ "project_root": root })),
+        ("lid_list_decisions", json!({ "project_root": root })),
+        ("lid_check", json!({ "project_root": root })),
+        ("lid_stamp", json!({ "project_root": root })),
+    ];
+    for (tool, args) in calls {
+        let result = call(&client, tool, args).await.unwrap();
+        assert!(
+            text(&result).starts_with("error:"),
+            "{tool}: {}",
+            text(&result)
+        );
+        assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
+    }
 }
 
 #[tokio::test]
