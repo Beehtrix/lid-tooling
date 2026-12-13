@@ -185,6 +185,7 @@ html, body {
 /* ── Mutation feedback banner ── */
 #mut-banner { display: none; padding: 6px 12px; font-size: 11px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
 #mut-banner.ok  { background: rgba(129,178,154,.15); border-bottom-color: rgba(129,178,154,.3); color: var(--accent-green); }
+#mut-banner.warn { background: rgba(245,158,11,.15); border-bottom-color: rgba(245,158,11,.3); color: #FBBF24; }
 #mut-banner.err { background: rgba(239,68,68,.15);   border-bottom-color: rgba(239,68,68,.3);   color: #F87171; }
 /* ── Edit-mode form elements ── */
 .edit-select, .edit-textarea, .edit-input {

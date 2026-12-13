@@ -1905,6 +1905,56 @@ mod tests {
             h.next("lid/graphChanged").await;
         }
 
+        static RELOAD_PANICS: AtomicBool = AtomicBool::new(false);
+
+        fn panicking_when_switched(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
+            assert!(
+                !RELOAD_PANICS.load(Ordering::SeqCst),
+                "a defect in reloading"
+            );
+            load(start, base_cache)
+        }
+
+        /// The first summary was a good one, so only the reload's own
+        /// summary can report the load error.
+        #[tokio::test]
+        async fn a_reload_that_panics_after_a_good_load_sends_a_load_error_and_keeps_the_graph() {
+            let dir = tempfile::tempdir().unwrap();
+            let arrows = dir.path().join("docs/arrows");
+            std::fs::create_dir_all(&arrows).unwrap();
+            std::fs::write(
+                arrows.join("index.yaml"),
+                "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+            )
+            .unwrap();
+            std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
+            let mut h = Harness::start(dir.path(), panicking_when_switched).await;
+            let first = h.next("lid/checkSummary").await;
+            assert_ne!(first["params"]["status"], "loadError", "{first}");
+
+            RELOAD_PANICS.store(true, Ordering::SeqCst);
+            let response = h
+                .call(
+                    Request::build("workspace/executeCommand")
+                        .id(2)
+                        .params(json!({
+                            "command": navigator::COMMANDS[1],
+                            "arguments": [{"segmentId": "auth", "status": "AUDITED"}],
+                        }))
+                        .finish(),
+                )
+                .await
+                .unwrap();
+            assert!(response["error"].is_null(), "{response}");
+            assert_eq!(response["result"]["warning"], RELOAD_FAILED_WARNING);
+            let summary = h.next("lid/checkSummary").await;
+            assert_eq!(summary["params"]["status"], "loadError", "{summary}");
+
+            // The previous snapshot is kept: lid/graph still answers.
+            let graph = h.service.inner().graph(GraphParams { root: None }).await;
+            assert!(graph.is_ok(), "{graph:?}");
+        }
+
         /// References and rename read the citing files on a blocking
         /// thread; they still find a file that is not open.
         #[tokio::test]

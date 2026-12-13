@@ -5,6 +5,7 @@
   "license": "MIT OR Apache-2.0",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
+    "test": "node --test src/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

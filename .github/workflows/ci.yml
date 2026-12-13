@@ -124,6 +124,10 @@ jobs:
           }
           test -z "$(git status --porcelain -- dist)"
 
+      - name: Navigator page unit tests
+        working-directory: extensions/navigator-ui
+        run: npm test
+
       - name: orca plugin validate
         run: |
           "$ORCA" plugin validate extensions/orca

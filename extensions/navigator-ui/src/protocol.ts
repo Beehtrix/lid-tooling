@@ -83,6 +83,8 @@ export interface Commands {
 
 export interface CommandResult {
     message: string;
+    /** The edit landed, but something after it failed (a reload). */
+    warning?: string;
 }
 
 // ── Bridge envelope ──────────────────────────────────────────────────────────

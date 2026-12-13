@@ -8,6 +8,7 @@ import cytoscape, { ElementDefinition, NodeSingular } from 'cytoscape';
 import dagreLayout from 'cytoscape-dagre';
 
 import * as bridge from './bridge';
+import { commandBanner } from './command-result';
 import css from './navigator.css';
 import { PAGE_HTML } from './page.html';
 import type { CommandResult, Commands, ConnectionKind, Graph, GraphNode, SpecStatus } from './protocol';
@@ -336,10 +337,10 @@ btnEdit.addEventListener('click', () => {
 const mutBanner = document.getElementById('mut-banner')!;
 let mutBannerTimer: ReturnType<typeof setTimeout> | undefined;
 
-function showMutBanner(ok: boolean, message: string): void {
+function showMutBanner(kind: 'ok' | 'warn' | 'err', message: string): void {
     clearTimeout(mutBannerTimer);
     mutBanner.textContent = message;
-    mutBanner.className = ok ? 'ok' : 'err';
+    mutBanner.className = kind;
     mutBanner.style.display = 'block';
     mutBannerTimer = setTimeout(() => { mutBanner.style.display = 'none'; }, 3000);
 }
@@ -1022,10 +1023,11 @@ async function runCommand<K extends keyof Commands>(command: K, args: Commands[K
     let error: string | undefined;
     try {
         const result = await bridge.request<CommandResult | null>('workspace/executeCommand', { command, arguments: [args] });
-        showMutBanner(true, result?.message ?? 'Done');
+        const banner = commandBanner(result);
+        showMutBanner(banner.kind, banner.message);
     } catch (e) {
         error = errorMessage(e);
-        showMutBanner(false, error);
+        showMutBanner('err', error);
         // A failed edit leaves the graph as it was, but the screen may show
         // it optimistically (a spec marker, a status select): draw it again.
         shownGraph = undefined;
