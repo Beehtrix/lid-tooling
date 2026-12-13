@@ -259,6 +259,20 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_string_hides_its_spec_lines() {
+        let text = "let s = r#\"\n// @spec A-001\n\"#;\n// @spec A-002\n";
+        let got = decode(text, &full(Path::new("src/a.rs"), text, false).data);
+        let l = &["lidSpec"];
+        assert_eq!(
+            got,
+            vec![
+                tok(3, 3, "@spec", "keyword", l),
+                tok(3, 9, "A-002", "type", l)
+            ]
+        );
+    }
+
+    #[test]
     fn columns_are_utf16() {
         let text = "// é — 😀 @spec A-001\n";
         let got = decode(text, &full(Path::new("src/x.rs"), text, false).data);

@@ -494,24 +494,32 @@ fn citation_lists_carried(
         return find_citation_lists_in_line(line);
     };
     // The state must advance on every line, cited or not.
-    let start = comment_start_carried(line, syntax, carry);
+    let parts = comment_start_carried(line, syntax, carry);
     let lists = find_citation_lists_in_line(line);
     if lists.is_empty() {
         return lists;
     }
-    let Some(start) = start else {
-        return Vec::new();
-    };
-    let spans = code_spans(&line[start..]);
+    let segments: Vec<std::ops::Range<usize>> = [
+        (parts.lead > 0).then_some(0..parts.lead),
+        parts.tail.map(|t| t..line.len()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let spans: Vec<std::ops::Range<usize>> = segments
+        .iter()
+        .flat_map(|seg| {
+            code_spans(&line[seg.clone()])
+                .into_iter()
+                .map(move |r| r.start + seg.start..r.end + seg.start)
+        })
+        .collect();
     lists
         .into_iter()
-        .filter(|l| l.keyword.start >= start)
+        .filter(|l| segments.iter().any(|s| s.contains(&l.keyword.start)))
         // Prose about the syntax, as in a doc comment that says
         // "write `@spec AUTH-001`", is an example, not a citation.
-        .filter(|l| {
-            let at = l.keyword.start - start;
-            !spans.iter().any(|r| r.contains(&at))
-        })
+        .filter(|l| !spans.iter().any(|r| r.contains(&l.keyword.start)))
         .collect()
 }
 
@@ -777,7 +785,8 @@ static LISP: CommentSyntax = CommentSyntax {
     templates: false,
     escape: Some(b'\\'),
     single_quote_escapes: true,
-    code_escapes: false,
+    // `\"` is a character literal.
+    code_escapes: true,
 };
 
 /// Every extension [`comment_syntax_for`] knows, in its order: the files
@@ -833,41 +842,59 @@ enum Carry {
     Block,
 }
 
+/// The comment on a line: bytes `..lead`, the rest of a block comment
+/// carried in from earlier lines, and everything from `tail` on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct CommentParts {
+    lead: usize,
+    tail: Option<usize>,
+}
+
+impl CommentParts {
+    fn tail(tail: Option<usize>) -> Self {
+        Self { lead: 0, tail }
+    }
+}
+
 /// Byte offset where the comment on `line` starts, if it has one: the
 /// first opener outside a string literal. A string still open at the end
 /// of the line swallows the rest of it.
 #[cfg(test)]
 fn comment_start(line: &str, syntax: &CommentSyntax) -> Option<usize> {
-    comment_start_carried(line, syntax, &mut line_local_carry(line, Some(syntax)))
+    comment_start_carried(line, syntax, &mut line_local_carry(line, Some(syntax))).tail
 }
 
-/// [`comment_start`] for a line that starts in state `carry`, leaving in
+/// The comment parts of a line that starts in state `carry`, leaving in
 /// `carry` the state the line ends in.
-fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) -> Option<usize> {
+fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) -> CommentParts {
     let bytes = line.as_bytes();
-    let from = match *carry {
-        Carry::Code => 0,
+    let closed = match *carry {
+        Carry::Code => Some(0),
         Carry::Block => {
-            // The whole line is comment up to the close; what follows it
-            // only matters for the state the line ends in.
-            if let Some(k) = find(bytes, 0, b"*/") {
-                *carry = Carry::Code;
-                let _ = scan_code(bytes, k + 2, syntax, carry);
-            }
-            return Some(0);
+            let Some(k) = find(bytes, 0, b"*/") else {
+                return CommentParts::tail(Some(0));
+            };
+            *carry = Carry::Code;
+            return CommentParts {
+                lead: k + 2,
+                tail: scan_code(bytes, k + 2, syntax, carry),
+            };
         }
-        Carry::Quote(b'`') if syntax.templates => template_end(bytes, 0)?,
-        Carry::Quote(q) => string_end(bytes, 0, q, syntax.escape_in(q))?,
+        Carry::Quote(b'`') if syntax.templates => template_end(bytes, 0),
+        Carry::Quote(q) => string_end(bytes, 0, q, syntax.escape_in(q)),
         Carry::Docstring(q) => match find(bytes, 0, &[q, q, q]) {
-            Some(k) => k + 3,
+            Some(k) => Some(k + 3),
             // A docstring line is read on its own, as it always was.
-            None => return scan_code(bytes, 0, syntax, &mut Carry::Code),
+            None => return CommentParts::tail(scan_code(bytes, 0, syntax, &mut Carry::Code)),
         },
-        Carry::Triple(q) => find(bytes, 0, &[q, q, q])? + 3,
-        Carry::Raw(hashes) => raw_string_close(bytes, 0, hashes)?,
+        Carry::Triple(q) => find(bytes, 0, &[q, q, q]).map(|k| k + 3),
+        Carry::Raw(hashes) => raw_string_close(bytes, 0, hashes),
+    };
+    let Some(from) = closed else {
+        return CommentParts::default();
     };
     *carry = Carry::Code;
-    scan_code(bytes, from, syntax, carry)
+    CommentParts::tail(scan_code(bytes, from, syntax, carry))
 }
 
 /// The first comment opener in `bytes[from..]`, outside strings, setting
@@ -878,6 +905,9 @@ fn scan_code(
     syntax: &CommentSyntax,
     carry: &mut Carry,
 ) -> Option<usize> {
+    // After a `/* */` that closes on the line, the rest is still scanned:
+    // only for the state the line ends in.
+    let mut first = None;
     let mut i = from;
     while i < bytes.len() {
         let b = bytes[i];
@@ -892,22 +922,23 @@ fn scan_code(
             .iter()
             .any(|o| rest.starts_with(o.as_bytes()))
         {
-            return Some(i);
+            return first.or(Some(i));
         }
         if syntax.block_comments && rest.starts_with(b"/*") {
-            if let Some(k) = find(bytes, i + 2, b"*/") {
-                let _ = scan_code(bytes, k + 2, syntax, carry);
-            } else {
+            let Some(k) = find(bytes, i + 2, b"*/") else {
                 *carry = Carry::Block;
-            }
-            return Some(i);
+                return first.or(Some(i));
+            };
+            first.get_or_insert(i);
+            i = k + 2;
+            continue;
         }
         if syntax.raw_strings
             && let Some((body, hashes)) = raw_string_open(bytes, i)
         {
             let Some(end) = raw_string_close(bytes, body, hashes) else {
                 *carry = Carry::Raw(hashes);
-                return None;
+                return first;
             };
             i = end;
             continue;
@@ -932,7 +963,7 @@ fn scan_code(
                     } else {
                         Carry::Triple(b)
                     };
-                    return None;
+                    return first;
                 };
                 i = k + 3;
                 continue;
@@ -972,11 +1003,11 @@ fn scan_code(
             if syntax.multi_line.contains(&b) {
                 *carry = Carry::Quote(b);
             }
-            return None;
+            return first;
         };
         i = end;
     }
-    None
+    first
 }
 
 /// The index just past the unescaped `q` that closes a string whose body
@@ -2646,6 +2677,47 @@ mod multi_line_tests {
                 "/*\n  don't forget\n  @spec A-001\n*/ const s = `\n// @spec A-002\n`;\n// @spec A-003\n"
             ),
             [(2, "A-001".to_owned()), (6, "A-003".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_backslash_quote_in_code_opens_no_string() {
+        for (path, text) in [
+            ("a.sh", "echo \\\"hi\\\"\n# @spec A-001\n"),
+            ("a.sh", "sed -e s/\\\"//g\n# @spec A-001\n"),
+            ("a.clj", "(= c \\\")\n; @spec A-001\n"),
+        ] {
+            assert_eq!(
+                cited(path, text),
+                [(1, "A-001".to_owned())],
+                "{path}: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn code_after_a_carried_block_comment_closes_is_code() {
+        assert_eq!(cited("a.ts", "/*\n*/ const s = \"// @spec A-001\";\n"), []);
+        assert_eq!(
+            cited("a.ts", "/*\n @spec A-001 */ f(); // @spec A-002\n"),
+            [(1, "A-001".to_owned()), (1, "A-002".to_owned())]
+        );
+    }
+
+    #[test]
+    fn many_block_comments_on_one_line_scan_without_recursion() {
+        let text = format!("{}\n// @spec A-001\n", "/**/".repeat(200_000));
+        assert_eq!(cited("a.ts", &text), [(1, "A-001".to_owned())]);
+    }
+
+    #[test]
+    fn a_string_opened_after_a_closed_block_comment_carries() {
+        assert_eq!(
+            cited(
+                "a.rs",
+                "/* x */ let s = \"\n// @spec A-001\n\";\n// @spec A-002\n"
+            ),
+            [(3, "A-002".to_owned())]
         );
     }
 
