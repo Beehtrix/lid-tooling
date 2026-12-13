@@ -237,6 +237,16 @@ pub fn spec_line_matches(content: &str) -> impl Iterator<Item = (usize, SpecLine
         .filter_map(|(idx, line)| find_spec_line_match(line).map(|m| (idx, m)))
 }
 
+/// The spec line at 0-based line `idx` of `content`, or `None` when that
+/// line is not one or sits inside a fence or HTML comment, as in
+/// [`spec_line_matches`]. Use this for cursor lookups.
+#[must_use]
+pub fn spec_line_match_at(content: &str, idx: usize) -> Option<SpecLineMatch> {
+    spec_line_matches(content)
+        .find(|(i, _)| *i == idx)
+        .map(|(_, m)| m)
+}
+
 /// An open block that hides the lines it spans.
 enum OpenBlock {
     Fence { ch: char, len: usize, start: usize },
@@ -247,16 +257,27 @@ enum OpenBlock {
 /// inside a fenced code block or an HTML comment block, delimiters
 /// included.
 ///
-/// A block still open at end of file hides nothing: one stray fence must
-/// not silently drop every spec after it. A leading YAML frontmatter block
-/// is skipped, so a fence or `<!--` inside a YAML value cannot pair with
-/// one in the body.
+/// An opener never closed before end of file hides nothing and is read
+/// as plain text, so scanning resumes on the line after it: one stray
+/// fence must neither drop every spec after it nor unmask the blocks that
+/// follow. A leading YAML frontmatter block is skipped, so a fence or
+/// `<!--` inside a YAML value cannot pair with one in the body.
 fn hidden_lines(content: &str) -> Vec<bool> {
     let lines: Vec<&str> = content.lines().collect();
     let mut hidden = vec![false; lines.len()];
     let mut open: Option<OpenBlock> = None;
+    let mut idx = frontmatter_len(&lines);
 
-    for (idx, line) in lines.iter().enumerate().skip(frontmatter_len(&lines)) {
+    loop {
+        let Some(line) = lines.get(idx) else {
+            match open.take() {
+                Some(OpenBlock::Fence { start, .. } | OpenBlock::Comment { start }) => {
+                    idx = start + 1;
+                    continue;
+                }
+                None => break,
+            }
+        };
         let trimmed = line.trim_start();
         match open {
             None => {
@@ -288,6 +309,7 @@ fn hidden_lines(content: &str) -> Vec<bool> {
                 }
             }
         }
+        idx += 1;
     }
     hidden
 }
@@ -2306,6 +2328,21 @@ Prose mentioning `<!--` mid-line.
         assert_eq!(
             loaded("<!--\n- [x] **A-1**: after a stray comment\n"),
             owned(&[("A-1", 2)])
+        );
+    }
+
+    #[test]
+    fn stray_opener_does_not_unmask_later_blocks() {
+        let fence = "~~~~\nstray\n```\n- [ ] **A-1**: example\n```\n- [ ] **A-1**: real\n";
+        assert_eq!(loaded(fence), owned(&[("A-1", 6)]));
+        assert_eq!(
+            loaded("<!-- TODO\n```\n- [ ] **A-1**: example\n```\n- [ ] **A-1**: real\n"),
+            owned(&[("A-1", 5)])
+        );
+        let id = SpecId::parse("A-1").unwrap();
+        assert_eq!(
+            update_spec_text_in_text(fence, &id, "new").as_deref(),
+            Some("~~~~\nstray\n```\n- [ ] **A-1**: example\n```\n- [ ] **A-1**: new\n")
         );
     }
 

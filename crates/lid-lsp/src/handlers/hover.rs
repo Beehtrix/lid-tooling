@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::position::{byte_range_to_lsp_range, citation_at, line_and_cursor};
 use lid_core::model::SpecStatus;
-use lid_core::parse::markdown::{SpecLineMatch, find_spec_line_match};
+use lid_core::parse::markdown::{SpecLineMatch, spec_line_match_at};
 use lid_core::{LidRepo, SpecId};
 use tower_lsp::lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
@@ -49,7 +49,7 @@ fn citation_hover(repo: &LidRepo, path: &Path, text: &str, position: Position) -
 fn definition_hover(repo: &LidRepo, text: &str, position: Position) -> Option<Hover> {
     let (line, cursor_byte) = line_and_cursor(text, position)?;
 
-    let m = find_spec_line_match(line)?;
+    let m = spec_line_match_at(text, usize::try_from(position.line).ok()?)?;
     if cursor_byte < m.id_byte_range.start || cursor_byte > m.id_byte_range.end {
         return None;
     }
@@ -291,6 +291,15 @@ mod tests {
             }
             other => panic!("expected markup, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn definition_hover_ignores_fenced_spec_line() {
+        let repo = make_repo_with_citations("text", SpecStatus::Open, &[]);
+        let text = "```\n- [ ] **AUTH-001**: example\n```\n- [ ] **AUTH-001**: real\n";
+        let path = Path::new("docs/x-specs.md");
+        assert!(hover_at_position(&repo, path, text, position(1, 10)).is_none());
+        assert!(hover_at_position(&repo, path, text, position(3, 10)).is_some());
     }
 
     #[test]

@@ -19,7 +19,7 @@ use super::position::{byte_range_to_lsp_range, citation_at, line_and_cursor};
 use super::rename::read_path;
 use lid_core::LidRepo;
 use lid_core::SpecId;
-use lid_core::parse::markdown::find_spec_line_match;
+use lid_core::parse::markdown::{find_spec_line_match, spec_line_match_at};
 use lid_core::parse::source::{TextCitation, find_citations_in_text};
 use lid_core::store::DocStore;
 use tower_lsp::lsp_types::{Location, Position, Range, Url};
@@ -128,8 +128,8 @@ pub(crate) fn spec_id_at_cursor(path: &Path, text: &str, position: Position) -> 
     if let Some((_, c)) = citation_at(path, text, position) {
         return Some(c.id);
     }
-    let (line, cursor_byte) = line_and_cursor(text, position)?;
-    if let Some(m) = find_spec_line_match(line)
+    let (_, cursor_byte) = line_and_cursor(text, position)?;
+    if let Some(m) = spec_line_match_at(text, usize::try_from(position.line).ok()?)
         && m.id_byte_range.start <= cursor_byte
         && cursor_byte <= m.id_byte_range.end
     {
@@ -473,6 +473,14 @@ mod tests {
         )
         .unwrap();
         assert!(locs.is_empty(), "got {locs:?}");
+    }
+
+    #[test]
+    fn spec_id_at_cursor_ignores_fenced_spec_line() {
+        let text = "```\n- [x] **AUTH-001**: example\n```\n- [x] **AUTH-001**: real\n";
+        let path = Path::new("docs/x-specs.md");
+        assert!(spec_id_at_cursor(path, text, position(1, 10)).is_none());
+        assert!(spec_id_at_cursor(path, text, position(3, 10)).is_some());
     }
 
     #[test]

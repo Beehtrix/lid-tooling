@@ -24,7 +24,7 @@ use std::fs;
 use std::path::Path;
 
 use super::position::{byte_range_to_lsp_range, citation_at, line_and_cursor};
-use lid_core::parse::markdown::{find_spec_line_match, spec_line_matches};
+use lid_core::parse::markdown::{spec_line_match_at, spec_line_matches};
 use lid_core::parse::source::find_citations_in_text;
 use lid_core::{DocStore, LidRepo, SpecId, model::SpecCitation};
 use thiserror::Error;
@@ -58,7 +58,7 @@ pub fn prepare_rename_at_position(
         )));
     }
     let (line, cursor_byte) = line_and_cursor(text, position)?;
-    if let Some(m) = find_spec_line_match(line)
+    if let Some(m) = spec_line_match_at(text, usize::try_from(position.line).ok()?)
         && m.id_byte_range.start <= cursor_byte
         && cursor_byte <= m.id_byte_range.end
     {
@@ -303,6 +303,14 @@ mod tests {
             }
             other => panic!("expected Range, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn prepare_rename_on_fenced_example_returns_none() {
+        let text = "```\n- [x] **AUTH-001**: example\n```\n- [x] **AUTH-001**: real\n";
+        let path = Path::new("docs/x-specs.md");
+        assert!(prepare_rename_at_position(path, text, position(1, 10)).is_none());
+        assert!(prepare_rename_at_position(path, text, position(3, 10)).is_some());
     }
 
     #[test]
