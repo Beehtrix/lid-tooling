@@ -6,7 +6,7 @@
 //! - the server's view is fresh, whoever changed the files (MCP-054);
 //! - a failed write changes no file (MCP-011);
 //! - writes and lookups respect segment ownership (MCP-040, MCP-041, MCP-050,
-//!   MCP-051). This part is a known gap and is `#[ignore]`d.
+//!   MCP-051).
 
 #![allow(
     clippy::unwrap_used,

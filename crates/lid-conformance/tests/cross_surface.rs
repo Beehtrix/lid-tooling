@@ -1,7 +1,7 @@
 //! The same project must produce the same findings on every surface.
 //!
-//! lid-core is the reference. The `*_exact` properties include line numbers
-//! and Info findings; they are ignored while a known gap keeps them red.
+//! lid-core is the reference. The `*_exact` properties also compare line
+//! numbers and Info findings.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
