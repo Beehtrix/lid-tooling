@@ -542,6 +542,34 @@ mod tests {
     }
 
     #[test]
+    fn spec_status_counts_on_an_uncited_or_implemented_spec_offers_nothing() {
+        let (_d, mut repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
+        let spec_uri = uri(&repo.root.join(AUTH));
+        let store = DocStore::new();
+        let none = |repo: &LidRepo, text: &str| {
+            let out = code_actions(
+                repo,
+                &store,
+                &spec_uri,
+                text,
+                &[diag("spec-status-counts", 2, 8, 16)],
+            );
+            assert_eq!(actions(&out), vec![], "{text:?}");
+        };
+        // No citation supports marking it implemented.
+        none(&repo, "# auth\n\n- [ ] **AUTH-002**: b\n");
+        none(&repo, "# auth\n\n- [D] **AUTH-002**: b\n");
+        // Cited, but already implemented.
+        repo.citations.push(lid_core::model::SpecCitation {
+            id: SpecId::parse("AUTH-002").unwrap(),
+            file: repo.root.join("tests/auth.rs"),
+            line: 1,
+            kind: lid_core::model::CitationKind::Test,
+        });
+        none(&repo, "# auth\n\n- [x] **AUTH-002**: b\n");
+    }
+
+    #[test]
     fn coverage_marks_an_implemented_spec_open() {
         let (_d, repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
         let spec_uri = uri(&repo.root.join(AUTH));
