@@ -659,7 +659,7 @@ fn misplaced_ears_flags_spec_lines_in_design_doc_and_root_hld() {
         messages,
         vec![
             "auth: misplaced EARS — AUTH-002 defined in docs/intent/auth/auth-design.md (line 11); suggest extracting to docs/intent/auth/auth-specs.md",
-            "root: misplaced EARS — APP-001 defined in docs/high-level-design.md (line 3); suggest extracting to the owning node's `{node}-specs.md`",
+            "root: misplaced EARS — APP-001 defined in docs/high-level-design.md (line 3); suggest extracting to the specs file of the node that owns it (`docs/intent/<node>/<node>-specs.md`)",
         ]
     );
 }

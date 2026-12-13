@@ -102,7 +102,8 @@ fn suggested_specs_file(
         return display_relative(repo, &file.path);
     }
     if is_root_hld {
-        return "the owning node's `{node}-specs.md`".to_owned();
+        return "the specs file of the node that owns it (`docs/intent/<node>/<node>-specs.md`)"
+            .to_owned();
     }
     match doc.path.parent() {
         Some(dir) => display_relative(repo, &dir.join(format!("{node}-specs.md"))),
@@ -244,8 +245,9 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(
             f[0].message,
-            "root: misplaced EARS — APP-001 defined in docs/high-level-design.md (line 12); suggest extracting to the owning node's `{node}-specs.md`"
+            "root: misplaced EARS — APP-001 defined in docs/high-level-design.md (line 12); suggest extracting to the specs file of the node that owns it (`docs/intent/<node>/<node>-specs.md`)"
         );
+        assert!(!f[0].message.contains('{'));
     }
 
     #[test]
