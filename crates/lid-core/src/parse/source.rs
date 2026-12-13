@@ -450,7 +450,19 @@ pub fn find_citations_in_source_line(path: &Path, line: &str) -> Vec<LineCitatio
 }
 
 fn citation_lists_with(line: &str, syntax: Option<&CommentSyntax>) -> Vec<CitationList> {
-    citation_lists_carried(line, syntax, &mut Carry::Code)
+    citation_lists_carried(line, syntax, &mut line_local_carry(line, syntax))
+}
+
+/// A line read on its own has no preceding `/*`; a leading `*` (not `*/`)
+/// stands in for one. Whole-text scans track `/*` instead, so a code line
+/// such as `*s = "..."` is not mistaken for a comment there.
+fn line_local_carry(line: &str, syntax: Option<&CommentSyntax>) -> Carry {
+    let t = line.trim_start();
+    if syntax.is_some_and(|s| s.block_comments) && t.starts_with('*') && !t.starts_with("*/") {
+        Carry::Block
+    } else {
+        Carry::Code
+    }
 }
 
 /// [`citation_lists_with`] for a line that starts in state `carry`, leaving
@@ -741,7 +753,7 @@ enum Carry {
 /// of the line swallows the rest of it.
 #[cfg(test)]
 fn comment_start(line: &str, syntax: &CommentSyntax) -> Option<usize> {
-    comment_start_carried(line, syntax, &mut Carry::Code)
+    comment_start_carried(line, syntax, &mut line_local_carry(line, Some(syntax)))
 }
 
 /// [`comment_start`] for a line that starts in state `carry`, leaving in
@@ -749,15 +761,7 @@ fn comment_start(line: &str, syntax: &CommentSyntax) -> Option<usize> {
 fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) -> Option<usize> {
     let bytes = line.as_bytes();
     let from = match *carry {
-        Carry::Code => {
-            if syntax.block_comments {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with('*') && !trimmed.starts_with("*/") {
-                    return Some(line.len() - trimmed.len());
-                }
-            }
-            0
-        }
+        Carry::Code => 0,
         Carry::Block => {
             // The whole line is comment up to the close; what follows it
             // only matters for the state the line ends in.
@@ -1289,6 +1293,21 @@ mod tests {
     }
 
     #[test]
+    fn a_code_line_starting_with_star_is_not_a_comment_line() {
+        for content in [
+            "fn f(s: &mut String) {\n    *s = \"@spec A-001\".to_string();\n}\n",
+            "    *s = r#\"\nlet x = 1; // @spec A-001\n\"#;\n",
+            "let s = r#\"\n* @spec A-001\n\"#;\n",
+        ] {
+            assert_eq!(
+                source_ids(content, "src/x.rs"),
+                Vec::<String>::new(),
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
     fn string_literal_mentions_in_code_are_not_citations() {
         for (content, path) in [
             (r##"s = "# @spec A-001""##, "tests/x.py"),
@@ -1322,7 +1341,7 @@ mod tests {
             (r#"let c = '"'; // @spec A-001"#, "src/x.rs"),
             (r"let c = '\''; // @spec A-001", "src/x.rs"),
             ("let c = 'é'; // @spec A-001", "src/x.rs"),
-            (" * @spec A-001", "src/x.rs"),
+            ("/*\n * @spec A-001\n */", "src/x.rs"),
             ("/* @spec A-001 */", "src/x.rs"),
             ("  /** @spec A-001 */", "src/x.ts"),
             ("/// @spec A-001", "src/x.rs"),
