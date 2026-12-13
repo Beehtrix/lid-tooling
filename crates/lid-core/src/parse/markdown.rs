@@ -154,8 +154,7 @@ pub struct SpecLineMatch {
     /// surrounding `**`).
     pub id_byte_range: std::ops::Range<usize>,
     /// Byte range of the one-character status marker inside `[ ]`: `3..4`
-    /// for `- [x]`, `4..5` for ``- `[x]` ``. ASCII, so it is also the UTF-16
-    /// range.
+    /// for `- [x]`, `4..5` for ``- `[x]` `` (3 more behind a leading BOM).
     pub marker_byte_range: std::ops::Range<usize>,
     /// The marker is written in backticks (``- `[x]` **ID**: ``), the form
     /// upstream LID's own specs use. Rewrites keep it.
@@ -170,7 +169,10 @@ pub struct SpecLineMatch {
 /// the `**SPEC-ID**` span.
 #[must_use]
 pub fn find_spec_line_match(line: &str) -> Option<SpecLineMatch> {
-    let caps = SPEC_LINE_RE.captures(line)?;
+    // A BOM can precede line 1's spec; ranges still index `line` itself.
+    let body = super::strip_bom(line);
+    let bom = line.len() - body.len();
+    let caps = SPEC_LINE_RE.captures(body)?;
     let id_match = caps.name("id")?;
     let marker = marker_of(&caps)?;
     let id = SpecId::parse(id_match.as_str()).ok()?;
@@ -184,8 +186,8 @@ pub fn find_spec_line_match(line: &str) -> Option<SpecLineMatch> {
         id,
         status,
         text: caps["text"].to_owned(),
-        id_byte_range: id_match.start()..id_match.end(),
-        marker_byte_range: marker.start()..marker.end(),
+        id_byte_range: bom + id_match.start()..bom + id_match.end(),
+        marker_byte_range: bom + marker.start()..bom + marker.end(),
         backticks: caps.name("bm").is_some(),
     })
 }
@@ -416,7 +418,12 @@ fn replace_definition_line(
     render: impl FnOnce(&SpecLineMatch) -> String,
 ) -> Option<String> {
     let (target_idx, m) = spec_line_matches(content).find(|(_, m)| &m.id == spec_id)?;
-    let replacement = render(&m);
+    let bom = if target_idx == 0 && content.starts_with('\u{feff}') {
+        "\u{feff}"
+    } else {
+        ""
+    };
+    let replacement = format!("{bom}{}", render(&m));
     let updated = content
         .lines()
         .enumerate()
@@ -2505,6 +2512,37 @@ Prose mentioning `<!--` mid-line.
             .map(|(idx, m)| (idx, m.id.as_str().to_owned()))
             .collect();
         assert_eq!(found, vec![(4, "A-1".to_owned())]);
+    }
+
+    #[test]
+    fn raw_buffer_scan_sees_a_first_line_spec_behind_a_bom() {
+        let content = "\u{feff}- [x] **A-1**: a\n- [ ] **A-2**: b\n";
+        let found: Vec<(usize, String)> = spec_line_matches(content)
+            .map(|(idx, m)| (idx, m.id.as_str().to_owned()))
+            .collect();
+        assert_eq!(found, vec![(0, "A-1".to_owned()), (1, "A-2".to_owned())]);
+    }
+
+    #[test]
+    fn spec_line_match_ranges_index_the_raw_line_with_its_bom() {
+        let line = "\u{feff}- [x] **A-1**: a";
+        let m = find_spec_line_match(line).unwrap();
+        assert_eq!(&line[m.id_byte_range.clone()], "A-1");
+        assert_eq!(&line[m.marker_byte_range.clone()], "x");
+    }
+
+    #[test]
+    fn rewriting_a_first_line_spec_keeps_the_bom() {
+        let id = SpecId::parse("A-1").unwrap();
+        let content = "\u{feff}- [ ] **A-1**: a\n- [ ] **A-2**: b\n";
+        assert_eq!(
+            update_spec_status_in_text(content, &id, SpecStatus::Implemented).as_deref(),
+            Some("\u{feff}- [x] **A-1**: a\n- [ ] **A-2**: b\n")
+        );
+        assert_eq!(
+            update_spec_text_in_text(content, &id, "new").as_deref(),
+            Some("\u{feff}- [ ] **A-1**: new\n- [ ] **A-2**: b\n")
+        );
     }
 
     #[test]
