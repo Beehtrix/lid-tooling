@@ -351,6 +351,27 @@ mod tests {
     }
 
     #[test]
+    fn range_spanning_lines_keeps_every_line_in_it() {
+        let text = "// @spec A-1\n// @spec B-2\n// @spec C-3\n// @spec D-4\n";
+        let r = Range {
+            start: Position {
+                line: 1,
+                character: 0,
+            },
+            end: Position {
+                line: 2,
+                character: 12,
+            },
+        };
+        let data = range(Path::new("src/x.rs"), text, false, r).data;
+        let got = decode(text, &data);
+        assert_eq!(
+            got.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
+            vec!["@spec", "B-2", "@spec", "C-3"]
+        );
+    }
+
+    #[test]
     fn encoding_round_trips() {
         let text = "// @spec A-1, A-2\nx\n  // @spec B-3\n";
         let tokens = tokens_for(Path::new("src/x.rs"), text, false);

@@ -279,3 +279,30 @@ fn semantic_tokens_for_open_documents_only() {
     let unopened: serde_json::Value = serde_json::from_str(&unopened).unwrap();
     assert!(unopened["result"].is_null(), "got: {unopened}");
 }
+
+#[test]
+fn semantic_tokens_range_and_spec_buffer() {
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        with_server(|stdin, stdout| {
+            let did_open = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///fake/docs/intent/auth/auth-specs.md","languageId":"markdown","version":1,"text":"- [x] **AUTH-001**: a\n- [ ] **AUTH-002**: b\n"}}}"#;
+            stdin.write_all(&frame(did_open)).unwrap();
+            let req = r#"{"jsonrpc":"2.0","id":9,"method":"textDocument/semanticTokens/range","params":{"textDocument":{"uri":"file:///fake/docs/intent/auth/auth-specs.md"},"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":21}}}}"#;
+            stdin.write_all(&frame(req)).unwrap();
+            let _ = tx.send(read_response_for_id(stdout, "\"id\":9"));
+        });
+    });
+    let got = rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("timeout: semantic tokens range not answered within 30 s");
+    let got: serde_json::Value = serde_json::from_str(&got).unwrap();
+    let data: Vec<u64> = got["result"]["data"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected token data, got: {got}"))
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    // Line 1 only: the space marker as an enumMember (2) at column 3, then the
+    // declared ID as a type (1) with declaration|lidSpec (3) at column 8.
+    assert_eq!(data, vec![1, 3, 1, 2, 2, 0, 5, 8, 1, 3], "got: {got}");
+}
