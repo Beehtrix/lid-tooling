@@ -1136,7 +1136,7 @@ fn mcp_tools_return_no_spec_text_from_outside_the_project() {
     write(
         parent.path(),
         "other/secret.md",
-        "- [x] **SEC-001**: TOP-SECRET line\n",
+        "- [x] **SEC-001**: The system shall leak TOP-SECRET.\n",
     );
     write(
         &root,
@@ -1163,14 +1163,20 @@ fn mcp_tools_return_no_spec_text_from_outside_the_project() {
     for (tool, args) in [
         (
             "lid_search",
-            json!({"project_root": root, "query": "top-secret"}),
+            json!({"project_root": root, "query": "system shall"}),
         ),
         (
             "lid_list_specs",
             json!({"project_root": root, "include_text": true}),
         ),
+        (
+            "lid_get_segment",
+            json!({"project_root": root, "segment_id": "auth"}),
+        ),
     ] {
         let r = m.call(tool, &args);
+        // The in-project spec is served, so an empty or failed reply can't pass.
+        assert!(r.text.contains("AUTH-001"), "{tool}: {}", r.text);
         assert!(!r.text.contains("TOP-SECRET"), "{tool}: {}", r.text);
     }
 }

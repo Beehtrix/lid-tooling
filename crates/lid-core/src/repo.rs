@@ -276,16 +276,20 @@ where
     Ok(out)
 }
 
-/// Whether `path` resolves inside `root` (which is canonical) and not to a
-/// hidden file. Lexical containment is not enough: a `..` reference or a
-/// symlink can lead out of the project, or to an in-project `.env`.
+/// Whether `path` resolves inside `root` (which is canonical) and neither
+/// it nor its resolved target is hidden. Lexical containment is not enough:
+/// a `..` reference or a symlink can lead out of the project, or to an
+/// in-project `.env`. The resolved path alone is not enough either: a
+/// hidden-named link (`.old -> auth`) resolves to a visible directory.
 pub(crate) fn inside_root(root: &Path, path: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|real| {
-        real.strip_prefix(root).is_ok_and(|rel| {
-            !rel.components()
-                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    let visible_under_root = |p: &Path| {
+        p.strip_prefix(root).is_ok_and(|rel| {
+            !rel.components().any(|c| {
+                matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.'))
+            })
         })
-    })
+    };
+    visible_under_root(path) && fs::canonicalize(path).is_ok_and(|real| visible_under_root(&real))
 }
 
 fn collect_md_paths(root: &Path, dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -964,6 +968,35 @@ arrows:
             let err = LidRepo::discover(dir.path()).unwrap_err().to_string();
             assert!(!err.contains("TOP-SECRET"), "{err}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_an_in_project_hidden_file_is_not_loaded() {
+        use std::os::unix::fs::symlink;
+        let repo_dir = build_repo();
+        let root = repo_dir.path();
+        fs::write(root.join(".env"), "- [x] **SEC-001**: TOP-SECRET in .env\n").unwrap();
+        symlink("../../../.env", root.join("docs/intent/auth/env-specs.md")).unwrap();
+        let repo = LidRepo::discover(root).unwrap();
+        assert_nothing_from_outside(&repo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_named_symlink_to_a_visible_dir_is_not_walked() {
+        use std::os::unix::fs::symlink;
+        let repo_dir = build_repo();
+        let root = repo_dir.path();
+        symlink("auth", root.join("docs/intent/.old")).unwrap();
+        let repo = LidRepo::discover(root).unwrap();
+        let loaded: Vec<PathBuf> = loaded_paths(&repo);
+        assert!(
+            loaded
+                .iter()
+                .all(|p| !p.to_string_lossy().contains("/.old/")),
+            "{loaded:?}"
+        );
     }
 
     #[test]

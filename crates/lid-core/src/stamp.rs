@@ -164,14 +164,17 @@ impl Stamps {
 /// A [`StampError`] when the file exists but cannot be read or parsed.
 pub fn read(root: &Path) -> Result<Option<Stamps>, StampError> {
     let path = root.join(STAMPS_PATH);
-    if std::fs::symlink_metadata(&path).is_ok()
-        && !crate::repo::inside_root(&std::fs::canonicalize(root)?, &path)
-    {
-        // Never parse it: a parse error would quote the linked file.
-        return Err(StampError::Io(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "the file resolves outside the project or to a hidden file",
-        )));
+    if std::fs::symlink_metadata(&path).is_ok() {
+        // inside_root strips the canonical root from the path before it
+        // resolves it, so the path must start from the canonical root too.
+        let real_root = std::fs::canonicalize(root)?;
+        if !crate::repo::inside_root(&real_root, &real_root.join(STAMPS_PATH)) {
+            // Never parse it: a parse error would quote the linked file.
+            return Err(StampError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the file resolves outside the project or to a hidden file",
+            )));
+        }
     }
     match std::fs::read_to_string(&path) {
         Ok(text) => Stamps::parse(&text).map(Some),
