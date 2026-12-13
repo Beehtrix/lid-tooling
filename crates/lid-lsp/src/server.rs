@@ -292,6 +292,23 @@ fn buffer_diagnostics(
     }
 }
 
+/// [`buffer_diagnostics`] on the blocking pool: it reads the file system
+/// (the baseline, ignore files), which must not stall the server's tasks.
+async fn buffer_diagnostics_async(
+    repo: &Arc<LidRepo>,
+    uri: &Url,
+    text: &str,
+) -> Vec<tower_lsp::lsp_types::Diagnostic> {
+    let (repo, uri, text) = (Arc::clone(repo), uri.clone(), text.to_owned());
+    match tokio::task::spawn_blocking(move || buffer_diagnostics(&repo, &uri, &text)).await {
+        Ok(diagnostics) => diagnostics,
+        Err(e) => {
+            tracing::error!(error = %e, "buffer diagnostics task failed — showing none");
+            Vec::new()
+        }
+    }
+}
+
 fn is_spec_buffer(uri: &Url) -> bool {
     uri.path().ends_with("-specs.md")
 }
@@ -846,7 +863,7 @@ impl State {
         let Some(doc) = self.store.get(uri.as_str()) else {
             return;
         };
-        let buffer = buffer_diagnostics(&repo, &uri, &doc.text);
+        let buffer = buffer_diagnostics_async(&repo, &uri, &doc.text).await;
         let path = canonical_path(&uri);
         let live = if path.as_deref().is_some_and(|p| affects_staleness(&repo, p)) {
             self.refresh_live(&repo, path.as_deref()).await
@@ -901,7 +918,7 @@ impl State {
     /// `live` staleness and, when it is open, its buffer diagnostics.
     async fn publish_path(
         &self,
-        repo: &LidRepo,
+        repo: &Arc<LidRepo>,
         path: &Path,
         live: Option<&Vec<WorkspaceDiagnostic>>,
     ) {
@@ -927,7 +944,7 @@ impl State {
         match open {
             Some(doc) => {
                 let uri = Url::parse(&doc.uri).unwrap_or(uri);
-                let buffer = buffer_diagnostics(repo, &uri, &doc.text);
+                let buffer = buffer_diagnostics_async(repo, &uri, &doc.text).await;
                 self.client
                     .publish_diagnostics(
                         uri,
@@ -986,9 +1003,10 @@ impl State {
                     .map_or(&[][..], Vec::as_slice),
                 path.as_ref().and_then(|p| live.get(p)),
             );
-            let buffer = repo
-                .as_deref()
-                .map(|r| buffer_diagnostics(r, &uri, &doc.text));
+            let buffer = match repo.as_ref() {
+                Some(r) => Some(buffer_diagnostics_async(r, &uri, &doc.text).await),
+                None => None,
+            };
             self.client
                 .publish_diagnostics(uri, wsd::merge(&workspace, buffer), Some(doc.version))
                 .await;
@@ -2209,6 +2227,59 @@ mod tests {
     }
 
     const UNKNOWN_CITATION: &str = "// @spec NOPE-001\n";
+
+    /// A baseline that is slow to read (here a FIFO no one writes to yet)
+    /// holds up only the edit that reads it, not the server's one thread.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_edit_reads_the_baseline_off_the_server_thread() {
+        let h = Harness::start().await;
+        let fifo = h.repo.root.join("b.json");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut repo = h.repo.clone();
+        repo.index.settings.baseline = Some("b.json".into());
+        h.state.store_repo(repo).await;
+        let _ = h
+            .state
+            .store
+            .upsert(h.uri.as_str(), UNKNOWN_CITATION.into(), 1);
+
+        let free = Arc::new(AtomicBool::new(false));
+        let watchdog = std::thread::spawn({
+            let free = Arc::clone(&free);
+            move || {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let was_free = free.load(Ordering::SeqCst);
+                // Opening read-write never blocks, and closing it gives the
+                // reader end of file.
+                drop(
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&fifo)
+                        .unwrap(),
+                );
+                was_free
+            }
+        });
+        let edit = tokio::spawn({
+            let server = h.server();
+            let uri = h.uri.clone();
+            async move { server.publish_diagnostics_for(uri).await }
+        });
+        Harness::settle().await;
+        free.store(true, Ordering::SeqCst);
+        let was_free = watchdog.join().unwrap();
+        edit.await.unwrap();
+        assert!(
+            was_free,
+            "the edit blocked the server thread on the baseline"
+        );
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn an_edit_during_a_reload_uses_the_reloaded_repo() {
