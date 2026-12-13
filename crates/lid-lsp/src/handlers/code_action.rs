@@ -26,7 +26,7 @@ use std::path::Path;
 use super::position::{byte_range_to_lsp_range, byte_to_utf16, utf16_to_byte};
 use super::rename::read_path;
 use lid_core::fix;
-use lid_core::model::{SpecFile, SpecStatus};
+use lid_core::model::SpecStatus;
 use lid_core::parse::markdown::{
     append_spec_line_edit, render_spec_line, spec_line_matches, status_marker,
 };
@@ -132,10 +132,22 @@ fn add_spec_actions(
     }
     let owners = repo.spec_files_owning(&id);
     let preferred = owners.len() == 1;
-    owners
+    // The repo reloads on save, not on edit: an owner whose buffer already
+    // defines the ID has had the fix applied, and another append duplicates it.
+    let buffers: Vec<_> = owners
         .into_iter()
-        .filter_map(|file| {
-            let (target, edit) = append_edit(store, file, &id)?;
+        .filter_map(|f| Some((f, read_path(store, &f.path)?)))
+        .collect();
+    if buffers
+        .iter()
+        .any(|(_, (_, content))| spec_line_matches(content).any(|(_, m)| m.id == id))
+    {
+        return Vec::new();
+    }
+    buffers
+        .into_iter()
+        .filter_map(|(file, (target, content))| {
+            let edit = append_edit(&content, &id)?;
             let rel = file
                 .path
                 .strip_prefix(&repo.root)
@@ -153,11 +165,10 @@ fn add_spec_actions(
         .collect()
 }
 
-/// The edit appending an open `id` line to `file`, read buffer-first.
-fn append_edit(store: &DocStore, file: &SpecFile, id: &SpecId) -> Option<(Url, TextEdit)> {
-    let (target, content) = read_path(store, &file.path)?;
+/// The edit appending an open `id` line to a spec file's current `content`.
+fn append_edit(content: &str, id: &SpecId) -> Option<TextEdit> {
     let (line_idx, new_text) = append_spec_line_edit(
-        &content,
+        content,
         &render_spec_line(id, SpecStatus::Open, PLACEHOLDER),
     );
     let line = content.lines().nth(line_idx).unwrap_or("");
@@ -165,13 +176,10 @@ fn append_edit(store: &DocStore, file: &SpecFile, id: &SpecId) -> Option<(Url, T
         line: u32::try_from(line_idx).ok()?,
         character: byte_to_utf16(line, line.len()),
     };
-    Some((
-        target,
-        TextEdit {
-            range: Range { start: at, end: at },
-            new_text,
-        },
-    ))
+    Some(TextEdit {
+        range: Range { start: at, end: at },
+        new_text,
+    })
 }
 
 /// "Mark ID <to>" on the spec line at `line_idx`, when the diagnostic still
@@ -233,7 +241,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use lid_core::model::SpecLine;
+    use lid_core::model::{SpecFile, SpecLine};
     use lid_core::{ArrowIndex, Unmapped};
     use tower_lsp::lsp_types::DiagnosticSeverity;
 
@@ -420,6 +428,40 @@ mod tests {
         let (_, _, target, edit) = &actions(&out)[0];
         assert_eq!(target, &spec_uri);
         assert_eq!(edit.range, at(6, 0));
+    }
+
+    #[test]
+    fn added_line_in_unsaved_spec_buffer_is_not_offered_again() {
+        // didChange does not reload the repo, so the diagnostic outlives the edit.
+        let (_d, repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
+        let store = DocStore::new();
+        store.upsert(
+            uri(&repo.root.join(AUTH)).as_str().to_owned(),
+            format!("{AUTH_SPECS}- [ ] **AUTH-999**: {PLACEHOLDER}\n"),
+            2,
+        );
+        let out = code_actions(
+            &repo,
+            &store,
+            &src_uri(&repo),
+            SRC,
+            &[diag("reverse-orphan", 0, 13, 21)],
+        );
+        assert_eq!(actions(&out), vec![]);
+    }
+
+    #[test]
+    fn spec_status_on_an_uncited_spec_yields_nothing() {
+        let (_d, repo) = repo_with(&[(AUTH, None, AUTH_SPECS)]);
+        let text = "# auth\n\n- [ ] **AUTH-002**: b\n";
+        let out = code_actions(
+            &repo,
+            &DocStore::new(),
+            &uri(&repo.root.join(AUTH)),
+            text,
+            &[diag("spec-status-counts", 2, 8, 16)],
+        );
+        assert_eq!(actions(&out), vec![]);
     }
 
     #[test]
