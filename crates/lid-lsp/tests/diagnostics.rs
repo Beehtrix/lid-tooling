@@ -261,3 +261,73 @@ fn code_action_offers_adding_an_unknown_citation_to_its_spec_file() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// The `insertTextFormat` of the next-ID completion on a new spec line, for
+/// a client that sends `capabilities` in `initialize`.
+fn next_id_insert_format(capabilities: &serde_json::Value) -> serde_json::Value {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    make_minimal_lid_repo(&root);
+    let specs = uri(&root.join("docs/intent/auth/auth-specs.md"));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lid-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn lid-lsp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"capabilities": capabilities},
+    });
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        stdin.write_all(&frame(&initialize.to_string())).unwrap();
+        let _ = read_framed_message(&mut stdout);
+        stdin
+            .write_all(&frame(
+                r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
+            ))
+            .unwrap();
+        let text = "# auth\n\n- [x] **AUTH-001**: requirement text.\n- [ ] **";
+        let did_open = serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": specs, "languageId": "markdown", "version": 1, "text": text,
+            }},
+        });
+        stdin.write_all(&frame(&did_open.to_string())).unwrap();
+        let _ = read_notification(&mut stdout, "textDocument/publishDiagnostics");
+        let completion = serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "textDocument/completion",
+            "params": {
+                "textDocument": {"uri": specs},
+                "position": {"line": 3, "character": 8},
+            },
+        });
+        stdin.write_all(&frame(&completion.to_string())).unwrap();
+        let _ = tx.send(read_response(&mut stdout, 2));
+    });
+
+    let response = rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("timeout: completion response not received within 30 s");
+    let _ = child.kill();
+    let _ = child.wait();
+    let parsed: serde_json::Value = serde_json::from_str(&response).unwrap();
+    let item = &parsed["result"][0];
+    assert_eq!(item["label"], "AUTH-002", "got: {response}");
+    item["insertTextFormat"].clone()
+}
+
+#[test]
+fn completion_uses_snippets_only_when_the_client_supports_them() {
+    let snippets = serde_json::json!({
+        "textDocument": {"completion": {"completionItem": {"snippetSupport": true}}},
+    });
+    assert_eq!(next_id_insert_format(&snippets), 2);
+    assert_eq!(next_id_insert_format(&serde_json::json!({})), 1);
+}

@@ -131,6 +131,9 @@ fn at_spec_prefix(prefix_line: &str) -> Option<&str> {
 /// The path of `uri` when it is a spec file: `<root>/docs/intent/**/*-specs.md`.
 fn specs_file_path(repo: &LidRepo, uri: &str) -> Option<std::path::PathBuf> {
     let path = Url::parse(uri).ok()?.to_file_path().ok()?;
+    // `repo.root` is canonical; the client may spell the path through a
+    // symlink (`/tmp` vs `/private/tmp` on macOS).
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
     let is_specs = path.starts_with(repo.root.join("docs").join("intent"))
         && path
             .file_name()
@@ -143,15 +146,21 @@ fn specs_file_path(repo: &LidRepo, uri: &str) -> Option<std::path::PathBuf> {
 /// where the ID starts (right after `**`).
 ///
 /// The line up to the cursor must be `- [ ] **`, `- [x] **` or `- [D] **`
-/// followed only by ID characters, and the rest of the line, trimmed, must
+/// (or the backticked `` - `[ ]` ** `` forms) followed only by ID characters, and the rest of the line, trimmed, must
 /// be empty, `**` or `**:`. Real text after the cursor means an existing
 /// spec line is being edited, where a new ID would conflict.
 fn new_spec_line_id_start(line: &str, cursor_byte: usize) -> Option<usize> {
     let (before, after) = line.split_at(cursor_byte);
-    let rest = before
-        .strip_prefix("- [ ] **")
-        .or_else(|| before.strip_prefix("- [x] **"))
-        .or_else(|| before.strip_prefix("- [D] **"))?;
+    let rest = [
+        "- [ ] **",
+        "- [x] **",
+        "- [D] **",
+        "- `[ ]` **",
+        "- `[x]` **",
+        "- `[D]` **",
+    ]
+    .iter()
+    .find_map(|marker| before.strip_prefix(marker))?;
     if !rest
         .bytes()
         .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
@@ -240,6 +249,7 @@ fn is_arrow_doc(repo: &LidRepo, uri: &str) -> bool {
     let Ok(path) = url.to_file_path() else {
         return false;
     };
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
     path.starts_with(repo.root.join("docs").join("arrows"))
         && path.extension().is_some_and(|e| e == "md")
 }
@@ -689,6 +699,49 @@ ok
                 "AUTH-005"
             );
         }
+    }
+
+    #[test]
+    fn backticked_markers_trigger_too() {
+        let repo = repo_with_specs(&[]);
+        for marker in ["`[ ]`", "`[x]`", "`[D]`"] {
+            let text = format!("{AUTH_FILE}- {marker} **");
+            let item = next_id(&repo, SPECS, &text, true).unwrap();
+            assert_eq!(item.label, "AUTH-005", "{marker}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn next_id_is_offered_through_a_symlinked_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(dir.path()).unwrap().join("real");
+        std::fs::create_dir_all(real.join("docs/intent/auth")).unwrap();
+        std::fs::write(real.join("docs/intent/auth/auth-specs.md"), AUTH_FILE).unwrap();
+        let alias = real.with_file_name("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let mut repo = repo_with_specs(&[]);
+        repo.root = real;
+        let uri = Url::from_file_path(alias.join("docs/intent/auth/auth-specs.md")).unwrap();
+        let text = format!("{AUTH_FILE}- [ ] **");
+        let item = next_id(&repo, uri.as_str(), &text, true).unwrap();
+        assert_eq!(item.label, "AUTH-005");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn section_completions_through_a_symlinked_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(dir.path()).unwrap().join("real");
+        std::fs::create_dir_all(real.join("docs/arrows")).unwrap();
+        std::fs::write(real.join("docs/arrows/auth.md"), ARROW_TEXT).unwrap();
+        let alias = real.with_file_name("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let mut repo = repo_with_specs(&[]);
+        repo.root = real;
+        let uri = Url::from_file_path(alias.join("docs/arrows/auth.md")).unwrap();
+        let resp = complete(&repo, uri.as_str(), ARROW_TEXT, position(8, 4)).unwrap();
+        assert_eq!(labels(&resp).len(), 5);
     }
 
     #[test]

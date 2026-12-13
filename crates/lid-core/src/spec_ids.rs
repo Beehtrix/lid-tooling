@@ -173,6 +173,18 @@ mod tests {
     }
 
     #[test]
+    fn width_is_the_widest_existing_number() {
+        assert_eq!(
+            next("AUTH", &["AUTH-0099", "AUTH-7"]).as_deref(),
+            Some("AUTH-0100")
+        );
+        assert_eq!(
+            next("AUTH", &["AUTH-7", "AUTH-0099"]).as_deref(),
+            Some("AUTH-0100")
+        );
+    }
+
+    #[test]
     fn invalid_prefix_gives_none() {
         assert_eq!(next("auth", &[]), None);
         assert_eq!(next("", &[]), None);
