@@ -307,11 +307,24 @@ pub(crate) fn hidden_lines(content: &str) -> Vec<bool> {
     let mut hidden = vec![false; lines.len()];
     let mut open: Option<OpenBlock> = None;
     let mut idx = frontmatter_len(&lines);
+    // Once an opener reaches end of file unclosed, a later opener its
+    // closers would also close cannot close either: it is plain text at
+    // once, so no line is rescanned more than once per such opener kind.
+    let mut comment_unclosed = false;
+    let mut fence_unclosed: [Option<usize>; 2] = [None, None];
+    let fence_slot = |ch: char| usize::from(ch == '~');
 
     loop {
         let Some(line) = lines.get(idx) else {
             match open.take() {
-                Some(OpenBlock::Fence { start, .. } | OpenBlock::Comment { start }) => {
+                Some(OpenBlock::Fence { ch, len, start }) => {
+                    let min = &mut fence_unclosed[fence_slot(ch)];
+                    *min = Some(min.map_or(len, |m| m.min(len)));
+                    idx = start + 1;
+                    continue;
+                }
+                Some(OpenBlock::Comment { start }) => {
+                    comment_unclosed = true;
                     idx = start + 1;
                     continue;
                 }
@@ -322,6 +335,10 @@ pub(crate) fn hidden_lines(content: &str) -> Vec<bool> {
         match open {
             None => {
                 if let Some((ch, len)) = fence_opener(trimmed) {
+                    if fence_unclosed[fence_slot(ch)].is_some_and(|m| len >= m) {
+                        idx += 1;
+                        continue;
+                    }
                     open = Some(OpenBlock::Fence {
                         ch,
                         len,
@@ -331,7 +348,7 @@ pub(crate) fn hidden_lines(content: &str) -> Vec<bool> {
                     // `<!-->` and `<!--->` are complete, empty comments.
                     if rest.contains("-->") || rest.starts_with('>') || rest.starts_with("->") {
                         hidden[idx] = true;
-                    } else {
+                    } else if !comment_unclosed {
                         open = Some(OpenBlock::Comment { start: idx });
                     }
                 }
@@ -2530,6 +2547,24 @@ Prose mentioning `<!--` mid-line.
             sf.implementing_artifacts,
             vec![PathBuf::from("src/a.rs"), PathBuf::from("src/b.rs")]
         );
+    }
+
+    #[test]
+    fn many_unclosed_openers_are_read_in_linear_time() {
+        let n = 20_000;
+        let comments = "<!--\n".repeat(n);
+        // An info string keeps each fence line from closing the one before.
+        let fences = "```x\n".repeat(n);
+        for content in [fences, comments] {
+            let started = std::time::Instant::now();
+            let hidden = hidden_lines(&content);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "{:?}",
+                started.elapsed()
+            );
+            assert_eq!(hidden.len(), n);
+        }
     }
 
     #[test]
