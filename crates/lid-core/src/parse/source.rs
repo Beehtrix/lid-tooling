@@ -3015,6 +3015,17 @@ mod multi_line_tests {
     }
 
     #[test]
+    fn a_triple_quote_is_a_docstring_by_its_line_start_alone() {
+        // Passed on the same line: a string.
+        let same_line = "write(\"\"\"\n# @spec A-001\n\"\"\")\n";
+        assert_eq!(cited("a.py", same_line), Vec::<(usize, String)>::new());
+        // Passed on a line of its own, as black formats it: read as a
+        // docstring, since statement position is not tracked.
+        let own_line = "write(\n    \"\"\"\n# @spec A-004\n\"\"\"\n)\n";
+        assert_eq!(cited("a.py", own_line), [(2, "A-004".to_owned())]);
+    }
+
+    #[test]
     fn regex_literals_with_quotes_or_backticks_are_not_strings() {
         let text = "const A = /^\\s*`?\\[x\\]`?/;\nif (/^(```|~~~)/.test(l)) n = a / b / c;\n// @spec A-001\nconst s = x.replace(/\"/g, \"'\");\n// @spec A-002\n";
         let ids: Vec<String> = cited("a.js", text).into_iter().map(|c| c.1).collect();
