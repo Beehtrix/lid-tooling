@@ -20,7 +20,7 @@ import {
 
 import { CheckSummary, formatSummary, statusBarText } from './lib/check-summary';
 import { DOCUMENT_SELECTOR } from './lib/document-selector';
-import { ScaffoldFs, ScaffoldResult, writeScaffold } from './lib/init-scaffold';
+import { ScaffoldFs, ScaffoldResult, validateSegmentName, writeScaffold } from './lib/init-scaffold';
 import { NavigatorPanel, NavigatorPanelSerializer } from './navigator';
 
 const COMMAND_INIT_PROJECT = 'lid.initProject';
@@ -158,10 +158,7 @@ async function cmdInitProject(context: vscode.ExtensionContext): Promise<void> {
         title: 'Initialize LID Project',
         prompt: 'Name of the first segment',
         value: 'core',
-        validateInput: (v) =>
-            /^[a-z]([a-z0-9-]*[a-z0-9])?$/.test(v.trim())
-                ? undefined
-                : 'Start with a lowercase letter; then lowercase letters, digits and hyphens, not ending with a hyphen',
+        validateInput: validateSegmentName,
     });
     if (!segment) { return; }
     const seg = segment.trim();

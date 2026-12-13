@@ -1,4 +1,4 @@
-import { ScaffoldFs, scaffoldFiles, writeScaffold } from './init-scaffold';
+import { ScaffoldFs, scaffoldFiles, validateSegmentName, writeScaffold } from './init-scaffold';
 
 function memFs(files: Record<string, string>): ScaffoldFs & { files: Record<string, string> } {
     return {
@@ -53,5 +53,15 @@ describe('writeScaffold', () => {
             'docs/intent/a-b/a-b-specs.md',
             'docs/intent/a-b/a-b-design.md',
         ]);
+    });
+});
+
+describe('validateSegmentName', () => {
+    test.each(['core', 'a', 'a1-b', ' core '])('accepts %p', (v) => {
+        expect(validateSegmentName(v)).toBeUndefined();
+    });
+
+    test.each(['-a', 'a-', 'A', '1a', ''])('rejects %p', (v) => {
+        expect(validateSegmentName(v)).toMatch(/lowercase letter/);
     });
 });

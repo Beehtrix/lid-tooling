@@ -863,6 +863,52 @@ async fn add_spec_to_child_segment_finds_nested_path() {
 }
 
 #[tokio::test]
+async fn append_to_design_doc_leaves_a_same_named_tmp_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    make_repo(dir.path());
+    let seg_dir = dir.path().join("docs/intent/auth");
+    fs::write(seg_dir.join("auth-design.tmp"), "sentinel").unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let registry = RepoRegistry::new();
+    tools::discover::lid_discover(
+        &registry,
+        tools::discover::DiscoverInput { path: root.clone() },
+    )
+    .await
+    .unwrap();
+
+    // The first call creates the doc, the second appends to it.
+    for content in ["Use HMAC-SHA256.", "Token rotation TBD."] {
+        tools::read_file::lid_append_to_design_doc(
+            &registry,
+            tools::read_file::AppendToDesignDocInput {
+                project_root: root.clone(),
+                segment_id: "auth".to_owned(),
+                content: content.to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let doc = fs::read_to_string(seg_dir.join("auth-design.md")).unwrap();
+    assert!(doc.contains("HMAC-SHA256") && doc.contains("Token rotation"));
+    assert_eq!(
+        fs::read_to_string(seg_dir.join("auth-design.tmp")).unwrap(),
+        "sentinel"
+    );
+    let mut names: Vec<String> = fs::read_dir(&seg_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["auth-design.md", "auth-design.tmp", "auth-specs.md"]
+    );
+}
+
+#[tokio::test]
 async fn append_to_design_doc_child_uses_parent_path() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("docs/arrows")).unwrap();

@@ -8,6 +8,16 @@ export interface ScaffoldFile {
     text: string;
 }
 
+/** lid-core's segment-ID grammar (`SEGMENT_ID_PATTERN` in crates/lid-core/src/model/ids.rs). */
+const SEGMENT_ID = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
+
+/** The init prompt's check of a segment name: `undefined` when valid, else the message to show. */
+export function validateSegmentName(v: string): string | undefined {
+    return SEGMENT_ID.test(v.trim())
+        ? undefined
+        : 'Start with a lowercase letter; then lowercase letters, digits and hyphens, not ending with a hyphen';
+}
+
 /** index.yaml, the arrow doc whose References point at the intent files, and the intent files. */
 export function scaffoldFiles(seg: string): ScaffoldFile[] {
     const intentPrefix = `docs/intent/${seg}/${seg}`;
