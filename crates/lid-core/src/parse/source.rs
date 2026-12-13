@@ -558,7 +558,7 @@ struct CommentSyntax {
     /// is `*` (not `*/`) continues one.
     block_comments: bool,
     single_quote: SingleQuote,
-    /// Rust raw strings (`r"…"`, `r#"…"#`, `br#"…"#`): no escapes, and
+    /// Rust raw strings (`r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`): no escapes, and
     /// closed only by a `"` followed by as many `#` as opened them.
     raw_strings: bool,
     /// `"""` (and `'''` where `'` delimits strings) opens a string that
@@ -1072,7 +1072,7 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 }
 
 /// Where the body of the Rust raw string starting at `i` begins (`r"…"`,
-/// `r#"…"#`, `br"…"`), and how many `#` close it. `None` when no raw
+/// `r#"…"#`, `br"…"`, `cr"…"`), and how many `#` close it. `None` when no raw
 /// string starts there, including when the `r` ends an identifier
 /// (`for"`).
 fn raw_string_open(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
@@ -1081,7 +1081,7 @@ fn raw_string_open(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
         return None;
     }
     let mut j = i;
-    if bytes.get(j) == Some(&b'b') {
+    if matches!(bytes.get(j), Some(b'b' | b'c')) {
         j += 1;
     }
     if bytes.get(j) != Some(&b'r') {
@@ -2401,6 +2401,28 @@ mod raw_string_tests {
     #[test]
     fn unclosed_raw_string_swallows_the_line() {
         assert_eq!(rust_comment("let s = r#\"open // @spec A-1"), None);
+    }
+
+    #[test]
+    fn c_raw_string_hides_comment_opener() {
+        assert_eq!(rust_comment(r##"let s = cr#"a "// @spec A-1"#;"##), None);
+    }
+
+    #[test]
+    fn quote_and_fewer_hashes_do_not_close_a_raw_string() {
+        assert_eq!(rust_comment(r###"r##"a "# // x"##"###), None);
+    }
+
+    #[test]
+    fn odd_inner_quote_in_raw_string_does_not_hide_trailing_comment() {
+        let line = r##"let s = r#"a "b"#; // @spec A-1"##;
+        assert_eq!(rust_comment(line), line.find("//"));
+    }
+
+    #[test]
+    fn identifier_ending_in_r_before_hash_is_not_a_raw_string() {
+        let line = r##"xr#"a " // @spec A-1 "#"##;
+        assert_eq!(rust_comment(line), line.find("//"));
     }
 }
 
