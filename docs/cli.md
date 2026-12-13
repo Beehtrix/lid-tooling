@@ -151,7 +151,7 @@ With the default `--fail-on error`, warnings and infos are reported but the exit
 | `findings[].remediation` | Optional. Suggested fix. |
 | `findings[].related` | Optional. Other locations the finding involves, such as the first definition of a duplicated spec ID, each `{path, line?}`. Left out when empty. |
 
-With `--baseline`, `findings` and `summary` cover only the new findings, and a `baseline` object says what was set aside: `{"path": …, "baselined": 12, "resolved": 1}`. `baselined` counts the findings the file covered; `resolved` counts recorded findings that no longer occur, among the checks this run looked for: with `--only`, or without `--base` / `--results`, the entries of the other checks are neither matched nor counted. `--write-baseline` prints `{"baseline": {"path": …, "findings": 13}}`.
+With `--baseline`, `findings` and `summary` cover only the new findings, and a `baseline` object says what was set aside: `{"path": …, "baselined": 12, "resolved": 1}`. `baselined` counts the findings the file covered; `resolved` counts recorded findings that no longer occur, among the checks this run looked for: with `--only`, or when neither `--base` / `settings.base` nor `--results` / `settings.results` applies, the entries of the other checks (lost-links, proven-coverage) are neither matched nor counted. `--write-baseline` prints `{"baseline": {"path": …, "findings": 13}}`.
 
 Text and JSON are the only output formats.
 
