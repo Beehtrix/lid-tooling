@@ -217,10 +217,9 @@ fn next_id_item(
     };
     // The buffer's `next:` frontmatter, as lidc next-id and lid_next_spec_id
     // read it from disk: a deleted ID is not offered again.
-    let Some(id) = lid_core::spec_ids::at_least_recorded_next(next.clone(), text) else {
+    let Some(id) = lid_core::spec_ids::at_least_recorded_next(next, text) else {
         tracing::debug!(
             prefix,
-            next = %next,
             "no next spec ID: it cannot be raised to the `next:` frontmatter value"
         );
         return None;
