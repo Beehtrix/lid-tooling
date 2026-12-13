@@ -1916,6 +1916,89 @@ mod tests {
         assert_eq!(ids, ["AUTH-001"]);
     }
 
+    static RELOAD_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static DISCOVERY_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// A load that fails at once with the error `older`.
+    fn older_load_error() -> Load {
+        let root = PathBuf::from("/older");
+        Load::Failed {
+            map: WorkspaceMap::from([(root.join("index.yaml"), Vec::new())]),
+            root,
+            message: "older".to_owned(),
+        }
+    }
+
+    fn counted_reload_load(_: &Path, _: &StdMutex<BaseCache>) -> Load {
+        RELOAD_LOADS.fetch_add(1, Ordering::SeqCst);
+        older_load_error()
+    }
+
+    fn counted_discovery_load(_: &Path, _: &StdMutex<BaseCache>) -> Load {
+        DISCOVERY_LOADS.fetch_add(1, Ordering::SeqCst);
+        older_load_error()
+    }
+
+    /// Start `apply` while the test holds `publish_lock`, wait until its load
+    /// is done and it waits for the lock, then request a newer reload and
+    /// release the lock. The newer request lands after any generation check
+    /// made before the lock, so only a check made under it sees it.
+    async fn overtake_while_waiting_for_the_lock<T: Send + 'static>(
+        state: &Arc<State>,
+        loads: &std::sync::atomic::AtomicUsize,
+        apply: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> T {
+        let publishing = state.publish_lock.lock().await;
+        let task = tokio::spawn(apply);
+        while loads.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state.reload_gen.fetch_add(1, Ordering::SeqCst);
+        drop(publishing);
+        task.await.unwrap()
+    }
+
+    fn state_with(loader: Loader) -> (tower_lsp::LspService<LidServer>, Arc<State>) {
+        let (service, _socket) =
+            tower_lsp::LspService::new(|client| LidServer::with_loader(client, loader));
+        let state = Arc::clone(&service.inner().state);
+        (service, state)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_overtaken_reload_does_not_store_its_older_snapshot() {
+        let (_service, state) = state_with(counted_reload_load);
+        state.repo_root.set(PathBuf::from("/repo")).unwrap();
+        let generation = state.reload_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+        let outcome = overtake_while_waiting_for_the_lock(&state, &RELOAD_LOADS, {
+            let state = Arc::clone(&state);
+            async move { state.reload_now(generation).await }
+        })
+        .await;
+
+        assert_eq!(outcome, Reload::Superseded);
+        assert_eq!(*state.last_load_error.lock().await, None);
+        assert!(state.workspace_diags.read().await.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_discovery_overtaken_by_a_reload_does_not_store_its_result() {
+        let (_service, state) = state_with(counted_discovery_load);
+
+        let found = overtake_while_waiting_for_the_lock(&state, &DISCOVERY_LOADS, {
+            let state = Arc::clone(&state);
+            async move { state.discover_and_store(PathBuf::from("/repo")).await }
+        })
+        .await;
+
+        assert!(found.is_none());
+        assert_eq!(*state.last_load_error.lock().await, None);
+        assert!(state.workspace_diags.read().await.is_empty());
+        assert!(state.repo_root.get().is_none());
+    }
+
     /// What a test saw of one `publishDiagnostics`.
     #[derive(Debug)]
     struct Publish {
