@@ -188,7 +188,6 @@ fn table_row_refs(line: &str) -> Option<(&'static str, Vec<String>)> {
     Some((section, paths))
 }
 
-/// The paths an arrow doc lists under `### EARS` and `### LLD` in its
 /// The cells of a `|`-led line, outer pipes dropped.
 fn table_cells(line: &str) -> Vec<&str> {
     let inner = line.trim().strip_prefix('|').unwrap_or(line.trim());
@@ -220,6 +219,7 @@ fn fence(line: &str) -> Option<&str> {
     (run.len() >= 3).then_some(run)
 }
 
+/// The paths an arrow doc lists under `### EARS` and `### LLD` in its
 /// `## References`, or gives in a table there on an `EARS` or `LLD` row
 /// (project-layout.md §Arrow docs), root-relative.
 fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
