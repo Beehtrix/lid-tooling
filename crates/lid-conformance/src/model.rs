@@ -189,6 +189,37 @@ fn table_row_refs(line: &str) -> Option<(&'static str, Vec<String>)> {
 }
 
 /// The paths an arrow doc lists under `### EARS` and `### LLD` in its
+/// The cells of a `|`-led line, outer pipes dropped.
+fn table_cells(line: &str) -> Vec<&str> {
+    let inner = line.trim().strip_prefix('|').unwrap_or(line.trim());
+    inner
+        .strip_suffix('|')
+        .unwrap_or(inner)
+        .split('|')
+        .collect()
+}
+
+/// A table's delimiter row (`|---|:--:|`) with `cells` columns: only a
+/// header line followed by one makes a GFM table.
+fn is_delimiter_row(line: &str, cells: usize) -> bool {
+    let row = table_cells(line);
+    row.len() == cells
+        && row.iter().all(|c| {
+            let c = c.trim();
+            let c = c.strip_prefix(':').unwrap_or(c);
+            let c = c.strip_suffix(':').unwrap_or(c);
+            !c.is_empty() && c.chars().all(|ch| ch == '-')
+        })
+}
+
+/// The fence a line opens or closes (` ``` `, `~~~`, or longer).
+fn fence(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    let ch = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let run = &t[..t.len() - t.trim_start_matches(ch).len()];
+    (run.len() >= 3).then_some(run)
+}
+
 /// `## References`, or gives in a table there on an `EARS` or `LLD` row
 /// (project-layout.md §Arrow docs), root-relative.
 fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
@@ -204,7 +235,28 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
     let mut section: Option<&str> = None;
     // Under a `###` that names no one section: its tables are not read.
     let mut unknown = false;
+    // The open fence, if any: its lines are code, not Markdown.
+    let mut open_fence: Option<&str> = None;
+    // A `|` line that becomes a table's header if a delimiter row follows.
+    let mut header: Option<&str> = None;
+    let mut in_table = false;
     for line in text.lines() {
+        if let Some(open) = open_fence {
+            let closes = fence(line)
+                .is_some_and(|f| f.starts_with(open) && line.trim()[f.len()..].trim().is_empty());
+            if closes {
+                open_fence = None;
+            }
+            continue;
+        }
+        if let Some(f) = fence(line) {
+            open_fence = Some(f);
+            (header, in_table) = (None, false);
+            continue;
+        }
+        if !line.trim_start().starts_with('|') {
+            (header, in_table) = (None, false);
+        }
         if let Some(h) = line.strip_prefix("## ") {
             in_refs = h.trim() == "References";
             section = None;
@@ -229,11 +281,23 @@ fn arrow_refs(text: &str) -> (Vec<String>, Vec<String>) {
             continue;
         }
         if in_refs && !unknown && line.trim_start().starts_with('|') {
-            if let Some((sec, paths)) = table_row_refs(line)
-                && (sec == "EARS" || sec == "LLD")
+            let rows = if in_table {
+                vec![line]
+            } else if let Some(h) = header.filter(|h| is_delimiter_row(line, table_cells(h).len()))
             {
-                for p in paths {
-                    add(sec, &p);
+                in_table = true;
+                vec![h]
+            } else {
+                header = Some(line);
+                vec![]
+            };
+            for row in rows {
+                if let Some((sec, paths)) = table_row_refs(row)
+                    && (sec == "EARS" || sec == "LLD")
+                {
+                    for p in paths {
+                        add(sec, &p);
+                    }
                 }
             }
             continue;
@@ -1132,6 +1196,18 @@ mod tests {
         let (ears, lld) = arrow_refs(doc);
         assert_eq!(ears, ["docs/x/a-specs.md"]);
         assert_eq!(lld, ["docs/llds/a.md"]);
+    }
+
+    #[test]
+    fn a_pipe_line_without_a_delimiter_row_is_not_a_table() {
+        let doc = "# a\n\n## References\n\n| LLD | `docs/x.md` |\n";
+        assert_eq!(arrow_refs(doc), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_fenced_table_is_not_read() {
+        let doc = "# a\n\n## References\n\n```\n| LLD | `docs/x.md` |\n|---|---|\n```\n";
+        assert_eq!(arrow_refs(doc), (vec![], vec![]));
     }
 
     #[test]
