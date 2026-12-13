@@ -164,7 +164,7 @@ pub fn specs_rel(segment: usize) -> String {
 }
 
 /// Header written above the spec lines; spec lines start on the line
-/// after it. Kept identical to what `lidc init` scaffolds.
+/// after it. The `lidc init` scaffold's header plus one blank line.
 pub fn specs_header(segment: usize) -> String {
     format!(
         "---\nprefix: {}\n---\n\n# {} specs\n\n",
