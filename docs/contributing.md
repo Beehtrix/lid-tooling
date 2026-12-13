@@ -39,7 +39,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Build the binaries with `cargo build --release`; they land in `target/release/`. The repository's `.mcp.json` registers this checkout's `lid-mcp` with MCP clients that read project config, such as Claude Code: it runs `cargo run --quiet --release --package lid-mcp` from the repository root, so it works on any machine with Rust and always serves the current sources (the first start compiles). To try a local `lid-mcp` in another client, point its `command` at `target/release/lid-mcp`.
+Build the binaries with `cargo build --release`; they land in `target/release/`. The repository's `.mcp.json` registers this checkout's `lid-mcp` with MCP clients that read project config, such as Claude Code: it runs `cargo run --quiet --release --package lid-mcp` from the repository root, so it works on any machine with Rust and always serves the current sources (the first start compiles; run `cargo build --release --package lid-mcp` once beforehand so the client does not time out waiting for it). To try a local `lid-mcp` in another client, point its `command` at `target/release/lid-mcp`.
 
 ### Conformance harness
 

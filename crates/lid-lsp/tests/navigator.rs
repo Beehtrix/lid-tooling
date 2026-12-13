@@ -63,14 +63,9 @@ fn read_framed_message<R: Read>(reader: &mut R) -> Option<String> {
 }
 
 fn uri(path: &Path) -> String {
-    // `file:///C:/x` on Windows (whose canonical paths start `\\?\`), `file:///x` elsewhere.
-    let s = path.to_string_lossy().replace('\\', "/");
-    let s = s.strip_prefix("//?/").unwrap_or(&s);
-    if s.starts_with('/') {
-        format!("file://{s}")
-    } else {
-        format!("file:///{s}")
-    }
+    tower_lsp::lsp_types::Url::from_file_path(path)
+        .unwrap_or_else(|()| panic!("not an absolute path: {}", path.display()))
+        .to_string()
 }
 
 /// A project in a temp dir with `auth` and `billing`.

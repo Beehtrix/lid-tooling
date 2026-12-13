@@ -12,14 +12,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 fn uri(path: &Path) -> String {
-    // `file:///C:/x` on Windows (whose canonical paths start `\\?\`), `file:///x` elsewhere.
-    let s = path.to_string_lossy().replace('\\', "/");
-    let s = s.strip_prefix("//?/").unwrap_or(&s);
-    if s.starts_with('/') {
-        format!("file://{s}")
-    } else {
-        format!("file:///{s}")
-    }
+    tower_lsp::lsp_types::Url::from_file_path(path)
+        .unwrap_or_else(|()| panic!("not an absolute path: {}", path.display()))
+        .to_string()
 }
 
 fn frame(body: &str) -> Vec<u8> {

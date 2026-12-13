@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::norm::{Bag, bag, rel};
 
@@ -42,24 +43,19 @@ fn read_framed<R: Read>(r: &mut R) -> Option<String> {
     String::from_utf8(body).ok()
 }
 
+/// The `file://` URI of an absolute path, percent-encoded.
 pub fn uri(path: &Path) -> String {
-    // `file:///C:/x` on Windows (whose canonical paths start `\\?\`), `file:///x` elsewhere.
-    let s = path.to_string_lossy().replace('\\', "/");
-    let s = s.strip_prefix("//?/").unwrap_or(&s);
-    if s.starts_with('/') {
-        format!("file://{s}")
-    } else {
-        format!("file:///{s}")
-    }
+    Url::from_file_path(path)
+        .unwrap_or_else(|()| panic!("not an absolute path: {}", path.display()))
+        .to_string()
 }
 
 /// The path a `file://` URI names: [`uri`] reversed.
 fn path_of(u: &str) -> String {
-    let p = u.strip_prefix("file://").unwrap_or(u);
-    match p.strip_prefix('/') {
-        Some(rest) if rest.get(1..2) == Some(":") => rest.to_owned(),
-        _ => p.to_owned(),
-    }
+    Url::parse(u)
+        .ok()
+        .and_then(|u| u.to_file_path().ok())
+        .map_or_else(|| u.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 pub struct Published {
@@ -151,5 +147,42 @@ pub fn findings(root: &Path) -> Published {
         diagnostics,
         summary,
         raw: latest,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{path_of, uri};
+    use std::path::Path;
+
+    #[test]
+    fn uri_of_a_plain_absolute_path() {
+        assert_eq!(uri(Path::new("/x/y")), "file:///x/y");
+        assert_eq!(path_of("file:///x/y"), "/x/y");
+    }
+
+    #[test]
+    fn uri_percent_encodes_and_path_of_decodes() {
+        assert_eq!(uri(Path::new("/a b/c")), "file:///a%20b/c");
+        for p in ["/a b/c", "/x/#y/%z"] {
+            assert_eq!(path_of(&uri(Path::new(p))), p);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_of_keeps_the_root_of_a_dir_that_looks_like_a_drive() {
+        assert_eq!(path_of("file:///a:b/x"), "/a:b/x");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uri_round_trips_a_canonical_temp_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        let u = uri(&root);
+        assert!(u.starts_with("file:///"), "{u}");
+        assert!(!u.contains('?'), "{u}");
+        assert!(Path::new(&path_of(&u)).ends_with(root.file_name().unwrap()));
     }
 }
