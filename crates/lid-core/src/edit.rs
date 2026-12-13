@@ -1289,6 +1289,18 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn ensure_within_refuses_a_dangling_symlink_ancestor() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path().join("missing"), root.path().join("docs"))
+            .unwrap();
+        let target = root.path().join("docs/intent/x/y.md");
+        let err = ensure_within(root.path(), &target).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn ensure_within_refuses_a_link_to_a_hidden_file() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join(".env"), "x").unwrap();

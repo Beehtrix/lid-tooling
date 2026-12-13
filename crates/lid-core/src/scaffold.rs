@@ -450,6 +450,24 @@ mod tests {
         assert!(meta.file_type().is_symlink());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn scaffold_instruction_files_does_not_write_through_a_dangling_agents_md_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let agents = dir.path().join("AGENTS.md");
+        std::os::unix::fs::symlink(outside.path().join("AGENTS.md"), &agents).unwrap();
+        let created = scaffold_instruction_files(dir.path()).unwrap();
+        assert!(!created.contains(&agents));
+        assert!(
+            std::fs::symlink_metadata(&agents)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn scaffold_instruction_files_idempotent() {
         let dir = tempfile::tempdir().unwrap();
