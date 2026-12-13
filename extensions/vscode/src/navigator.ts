@@ -17,14 +17,10 @@ import {
     State,
 } from 'vscode-languageclient/node';
 
-import { NAVIGATOR_LSP_METHODS, navigatorShell, supportsNavigator } from './lib/navigator-shell';
+import { type HostMessage, relay, syncMessage } from './lib/navigator-relay';
+import { navigatorShell } from './lib/navigator-shell';
 
 const VIEW_TYPE = 'lid.intentNavigator';
-
-const SERVER_UNSUPPORTED =
-    'This lid-lsp does not support the Navigator; update it or clear lid.serverPath';
-const SERVER_NOT_RUNNING =
-    'The LID language server is not running. Check the LID output channel, or run "LID: Restart LID Server".';
 
 /** The running language client, if any. A getter: the client changes on restart. */
 export type ClientGetter = () => LanguageClient | undefined;
@@ -33,12 +29,6 @@ type PageMessage =
     | { type: 'lsp'; id: number; method: string; params: unknown }
     | { type: 'openFile'; path: string; line?: number }
     | { type: 'ready' };
-
-type HostMessage =
-    | { type: 'lspResult'; id: number; result: unknown }
-    | { type: 'lspError'; id: number; message: string }
-    | { type: 'graphChanged' }
-    | { type: 'serverUnavailable'; message: string };
 
 // ── NavigatorPanel ────────────────────────────────────────────────────────────
 
@@ -144,38 +134,24 @@ export class NavigatorPanel {
      */
     private _sync(): void {
         const client = this._client();
-        if (client?.state === State.Starting) {
-            return;
+        const msg = syncMessage(client && {
+            starting: client.state === State.Starting,
+            running: client.isRunning(),
+            initializeResult: client.initializeResult,
+        });
+        if (msg !== undefined) {
+            this._post(msg);
         }
-        if (client === undefined || !client.isRunning()) {
-            this._post({ type: 'serverUnavailable', message: SERVER_NOT_RUNNING });
-            return;
-        }
-        if (!supportsNavigator(client.initializeResult)) {
-            this._post({ type: 'serverUnavailable', message: SERVER_UNSUPPORTED });
-            return;
-        }
-        this._post({ type: 'graphChanged' });
     }
 
     private async _forward(id: number, method: string, params: unknown): Promise<void> {
         const client = this._client();
-        if (!NAVIGATOR_LSP_METHODS.has(method)) {
-            this._post({ type: 'lspError', id, message: `LID Navigator: ${method} is not allowed` });
-            return;
-        }
-        if (client === undefined || !client.isRunning()) {
-            this._post({ type: 'lspError', id, message: SERVER_NOT_RUNNING });
-            return;
-        }
-        try {
-            const result = method === 'workspace/executeCommand'
-                ? await client.sendRequest(ExecuteCommandRequest.type, params as ExecuteCommandParams)
-                : await client.sendRequest(method, params);
-            this._post({ type: 'lspResult', id, result: result ?? null });
-        } catch (err) {
-            this._post({ type: 'lspError', id, message: err instanceof Error ? err.message : String(err) });
-        }
+        this._post(await relay(id, method, params, client && {
+            isRunning: () => client.isRunning(),
+            sendRequest: (m: string, p: unknown) => m === 'workspace/executeCommand'
+                ? client.sendRequest(ExecuteCommandRequest.type, p as ExecuteCommandParams)
+                : client.sendRequest(m, p),
+        }));
     }
 
     private _openFile(docPath: string, line?: number): void {
