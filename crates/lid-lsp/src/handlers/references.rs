@@ -337,6 +337,28 @@ mod tests {
     }
 
     #[test]
+    fn a_second_id_on_a_shared_line_gets_its_own_range() {
+        let (dir, mut repo) = repo_on_disk();
+        repo.citations.push(SpecCitation {
+            id: SpecId::parse("AUTH-002").unwrap(),
+            file: dir.path().join("src/a.rs"),
+            line: 1,
+            kind: CitationKind::Code,
+        });
+        let locs = references_at_position(
+            &repo,
+            &DocStore::new(),
+            Path::new("src/x.rs"),
+            "// @spec AUTH-002\n",
+            position(0, 12),
+            false,
+        )
+        .unwrap();
+        // The text before the second ID is 21 UTF-16 units: "é" counts as one.
+        assert_eq!(by_file(&locs)["a.rs"], (0, 21, 29));
+    }
+
+    #[test]
     fn a_line_that_lost_the_id_falls_back_to_the_whole_line() {
         let (dir, repo) = repo_on_disk();
         std::fs::write(dir.path().join("src/b.ts"), "// nothing here\n").unwrap();
