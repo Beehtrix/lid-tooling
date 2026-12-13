@@ -195,7 +195,11 @@ pub struct ArrowIndex {
 
     /// Project defaults for every front end: the checks to run, the
     /// `--fail-on` level and the baseline file. See [`crate::settings`].
-    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Settings::is_empty",
+        deserialize_with = "lenient_settings"
+    )]
     pub settings: Settings,
 
     /// Entries the loader could not take as written and repaired so the rest
@@ -252,6 +256,123 @@ fn lenient_taxonomy<'de, D: serde::Deserializer<'de>>(
             ids.map(|ids| (name, ids))
         })
         .collect())
+}
+
+fn lenient_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Settings, D::Error> {
+    Ok(settings_from_value(&serde_yaml_ng::Value::deserialize(d)?).0)
+}
+
+const SETTINGS_KEYS: [&str; 7] = [
+    "checks",
+    "enable",
+    "fail_on",
+    "baseline",
+    "results",
+    "base",
+    "ears_lint",
+];
+const EARS_LINT_KEYS: [&str; 1] = ["imprecise_terms"];
+
+/// The usable part of a `settings:` block, and a problem for each entry left
+/// out because it is unknown or has the wrong shape. Both the loader's data
+/// and its reported repairs come from here, so they agree.
+pub(crate) fn settings_from_value(value: &serde_yaml_ng::Value) -> (Settings, Vec<IndexProblem>) {
+    use serde_yaml_ng::Value;
+    let mut problems = Vec::new();
+    let mut settings = Settings::default();
+    let fields = match value {
+        Value::Null => return (settings, problems),
+        Value::Mapping(m) => m,
+        _ => {
+            problems.push(shape_problem("settings", "a mapping"));
+            return (settings, problems);
+        }
+    };
+    for (k, v) in fields {
+        let name = k.as_str().unwrap_or_default();
+        match name {
+            "checks" => settings.checks = string_list(v, "settings.checks", &mut problems),
+            "enable" => settings.enable = string_list(v, "settings.enable", &mut problems),
+            "fail_on" => settings.fail_on = text(v, "settings.fail_on", &mut problems),
+            "baseline" => settings.baseline = text(v, "settings.baseline", &mut problems),
+            "results" => settings.results = string_list(v, "settings.results", &mut problems),
+            "base" => settings.base = text(v, "settings.base", &mut problems),
+            "ears_lint" => match v {
+                Value::Null => {}
+                Value::Mapping(m) => {
+                    for (k, v) in m {
+                        let name = k.as_str().unwrap_or_default();
+                        if name == "imprecise_terms" {
+                            settings.ears_lint.imprecise_terms =
+                                string_list(v, "settings.ears_lint.imprecise_terms", &mut problems);
+                        } else {
+                            problems.push(unknown_setting(
+                                "settings.ears_lint",
+                                name,
+                                &EARS_LINT_KEYS,
+                            ));
+                        }
+                    }
+                }
+                _ => problems.push(shape_problem("settings.ears_lint", "a mapping")),
+            },
+            _ => problems.push(unknown_setting("settings", name, &SETTINGS_KEYS)),
+        }
+    }
+    (settings, problems)
+}
+
+fn string_list(
+    v: &serde_yaml_ng::Value,
+    key: &str,
+    problems: &mut Vec<IndexProblem>,
+) -> Vec<String> {
+    match v {
+        serde_yaml_ng::Value::Null => Vec::new(),
+        serde_yaml_ng::Value::Sequence(items) => items
+            .iter()
+            .map(|i| i.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_else(|| {
+                problems.push(shape_problem(key, "a list of strings"));
+                Vec::new()
+            }),
+        _ => {
+            problems.push(shape_problem(key, "a list of strings"));
+            Vec::new()
+        }
+    }
+}
+
+fn text(v: &serde_yaml_ng::Value, key: &str, problems: &mut Vec<IndexProblem>) -> Option<String> {
+    match v {
+        serde_yaml_ng::Value::Null => None,
+        serde_yaml_ng::Value::String(s) => Some(s.clone()),
+        _ => {
+            problems.push(shape_problem(key, "a string"));
+            None
+        }
+    }
+}
+
+fn shape_problem(key: &str, shape: &str) -> IndexProblem {
+    IndexProblem {
+        key: key.to_owned(),
+        message: format!("`{key}` must be {shape}; it was ignored"),
+    }
+}
+
+fn unknown_setting(parent: &str, name: &str, known: &[&str]) -> IndexProblem {
+    let near = name.replace('-', "_").to_lowercase();
+    let hint = known
+        .iter()
+        .find(|k| **k == near)
+        .map(|k| format!(" (did you mean `{k}`?)"))
+        .unwrap_or_default();
+    IndexProblem {
+        key: format!("{parent}.{name}"),
+        message: format!("unknown setting `{parent}.{name}`; it was ignored{hint}"),
+    }
 }
 
 /// The `settings:` block of `index.yaml`, as written. [`crate::settings`]

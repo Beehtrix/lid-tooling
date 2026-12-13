@@ -892,3 +892,36 @@ fn staleness_follows_unsaved_buffers() {
     );
     s.wait_publish(&specs, "fresh again once closed", |d| !has("staleness")(d));
 }
+
+/// Whether a watcher glob of the forms the server registers (`**/*.ext` or
+/// `**/name`) matches the file `name`.
+fn glob_matches(glob: &str, name: &str) -> bool {
+    let tail = glob.strip_prefix("**/").unwrap_or(glob);
+    tail.strip_prefix('*')
+        .map_or(tail == name, |suffix| name.ends_with(suffix))
+}
+
+#[test]
+fn the_settings_baseline_file_is_watched() {
+    let (_dir, root) = repo_with_problems();
+    let s = Session::start(&root);
+    let deadline = Instant::now() + TIMEOUT;
+    let registration = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let msg = s.rx.recv_timeout(left).expect("a watcher registration");
+        if msg["method"] == "client/registerCapability" {
+            break msg;
+        }
+    };
+    let globs: Vec<&str> =
+        registration["params"]["registrations"][0]["registerOptions"]["watchers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["globPattern"].as_str())
+            .collect();
+    assert!(
+        globs.iter().any(|g| glob_matches(g, "lid-baseline.json")),
+        "a baseline rewritten by `lidc check --write-baseline` is not watched: {globs:?}"
+    );
+}

@@ -126,7 +126,9 @@ const STATUSES: [&str; 9] = [
 /// - `taxonomy.<cluster>: standalone` is a single-segment cluster (upstream
 ///   LID's index schema) and becomes `[<cluster>]`;
 /// - any other taxonomy value that is not a list of names is dropped;
-/// - a segment's unknown or missing `status` is read as `UNMAPPED`.
+/// - a segment's unknown or missing `status` is read as `UNMAPPED`;
+/// - an unknown or wrong-shaped `settings` entry is dropped (the rules are
+///   [`crate::model::arrow::settings_from_value`], shared with the data).
 ///
 /// Taxonomy is organisational only, and one bad status should not hide every
 /// other segment's findings.
@@ -189,6 +191,9 @@ fn repair(value: &mut Value) -> Vec<IndexProblem> {
                 });
             }
         }
+    }
+    if let Some(settings) = root.get("settings") {
+        problems.extend(crate::model::arrow::settings_from_value(settings).1);
     }
     problems
 }

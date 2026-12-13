@@ -166,14 +166,24 @@ pub fn runs_by_default(repo: &LidRepo, id: CheckId) -> bool {
 
 /// Run `requested` checks, or the project's `settings.checks` when it is
 /// `None`, or else every check that is not [opt-in](CheckId::is_opt_in).
+/// When the settings leave `schema` out, their own problems are still
+/// reported as `schema` findings.
 #[must_use]
 pub fn run_checks(repo: &LidRepo, requested: Option<&BTreeSet<CheckId>>) -> Vec<Finding> {
     let settings = repo.settings();
-    all_checks()
+    let mut findings: Vec<Finding> = all_checks()
         .iter()
         .filter(|c| runs(&settings, requested, c.id()))
         .flat_map(|c| c.run(repo))
-        .collect()
+        .collect();
+    if requested.is_none() && !runs(&settings, None, CheckId::Schema) {
+        // The settings chose the checks, so a broken entry in them must not
+        // be hidden by the very list that leaves `schema` out.
+        findings.extend(crate::checks::schema::problem_findings(repo, |key| {
+            key == "settings" || key.starts_with("settings.")
+        }));
+    }
+    findings
 }
 
 fn runs(settings: &ProjectSettings, requested: Option<&BTreeSet<CheckId>>, id: CheckId) -> bool {
@@ -504,6 +514,88 @@ mod tests {
         let repo = opt_in_project(dir.path(), "settings:\n  checks: [coverage]\n");
         let requested: BTreeSet<CheckId> = [CheckId::CodeCoverage].into();
         assert_eq!(checks_of(&run_checks(&repo, Some(&requested))), requested);
+    }
+
+    fn problem_keys(repo: &LidRepo) -> Vec<&str> {
+        repo.index.problems.iter().map(|p| p.key.as_str()).collect()
+    }
+
+    #[test]
+    fn an_unknown_settings_key_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = opt_in_project(
+            dir.path(),
+            "settings:\n  fail-on: warning\n  ears_lint:\n    terms: [fast]\n",
+        );
+        assert_eq!(
+            problem_keys(&repo),
+            ["settings.fail-on", "settings.ears_lint.terms"]
+        );
+        assert!(
+            repo.index.problems[0].message.contains("`fail_on`"),
+            "{:?}",
+            repo.index.problems
+        );
+    }
+
+    #[test]
+    fn results_and_base_are_known_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = opt_in_project(
+            dir.path(),
+            "settings:\n  results: [reports/*.xml]\n  base: main\n",
+        );
+        assert!(problem_keys(&repo).is_empty(), "{:?}", repo.index.problems);
+        let settings = repo.settings();
+        assert_eq!(settings.results, ["reports/*.xml"]);
+        assert_eq!(settings.base.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn a_wrong_shaped_settings_value_is_reported_not_fatal() {
+        for (settings, key) in [
+            ("settings:\n  checks: coverage\n", "settings.checks"),
+            ("settings:\n  enable: [ears-lint, 3]\n", "settings.enable"),
+            ("settings:\n  fail_on: [warning]\n", "settings.fail_on"),
+            ("settings:\n  baseline: {a: 1}\n", "settings.baseline"),
+            ("settings:\n  results: reports/*.xml\n", "settings.results"),
+            ("settings:\n  base: [main]\n", "settings.base"),
+            ("settings: [coverage]\n", "settings"),
+            ("settings:\n  ears_lint: 3\n", "settings.ears_lint"),
+            (
+                "settings:\n  ears_lint:\n    imprecise_terms: fast\n",
+                "settings.ears_lint.imprecise_terms",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = opt_in_project(dir.path(), settings);
+            assert_eq!(problem_keys(&repo), [key], "{settings}");
+            assert_eq!(repo.settings(), ProjectSettings::default(), "{settings}");
+        }
+    }
+
+    #[test]
+    fn settings_problems_are_reported_when_settings_leave_schema_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = opt_in_project(
+            dir.path(),
+            "settings:\n  checks: [coverage, bogus]\n  fail-on: warning\n",
+        );
+        let schema: Vec<String> = run_checks(&repo, None)
+            .into_iter()
+            .filter(|f| f.check == CheckId::Schema)
+            .map(|f| f.message)
+            .collect();
+        assert_eq!(schema.len(), 2, "{schema:?}");
+        assert!(schema.iter().any(|m| m.contains("bogus")), "{schema:?}");
+        assert!(schema.iter().any(|m| m.contains("fail-on")), "{schema:?}");
+        let only: BTreeSet<CheckId> = [CheckId::Coverage].into();
+        assert!(
+            run_checks(&repo, Some(&only))
+                .iter()
+                .all(|f| f.check != CheckId::Schema),
+            "an explicit selection is the user's choice"
+        );
     }
 
     #[test]

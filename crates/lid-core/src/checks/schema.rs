@@ -30,28 +30,33 @@ impl Check for SchemaCheck {
     }
 
     fn run(&self, repo: &LidRepo) -> Vec<Finding> {
-        let index_yaml = repo.root.join("docs").join("arrows").join("index.yaml");
-        let mut repaired: Vec<Finding> = repo
-            .index
-            .problems
-            .iter()
-            .map(|p| Finding {
-                related: Vec::new(),
-                check: CheckId::Schema,
-                severity: Severity::Error,
-                category: Category::Schema,
-                message: p.message.clone(),
-                location: Some(Location {
-                    path: index_yaml.clone(),
-                    line: None,
-                }),
-                spec: None,
-                remediation: Some(format!("fix `{}` in docs/arrows/index.yaml", p.key)),
-            })
-            .collect();
+        let mut repaired = problem_findings(repo, |_| true);
         repaired.extend(index_findings(repo));
         repaired
     }
+}
+
+/// A finding for each of the loader's repairs whose key `keep` accepts.
+pub(crate) fn problem_findings(repo: &LidRepo, keep: impl Fn(&str) -> bool) -> Vec<Finding> {
+    let index_yaml = repo.root.join("docs").join("arrows").join("index.yaml");
+    repo.index
+        .problems
+        .iter()
+        .filter(|p| keep(&p.key))
+        .map(|p| Finding {
+            related: Vec::new(),
+            check: CheckId::Schema,
+            severity: Severity::Error,
+            category: Category::Schema,
+            message: p.message.clone(),
+            location: Some(Location {
+                path: index_yaml.clone(),
+                line: None,
+            }),
+            spec: None,
+            remediation: Some(format!("fix `{}` in docs/arrows/index.yaml", p.key)),
+        })
+        .collect()
 }
 
 /// The segment-reference and `detail:` rules.

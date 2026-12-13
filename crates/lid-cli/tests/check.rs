@@ -1724,3 +1724,45 @@ fn results_join_groups_stacked_citations_and_sibling_titles() {
         "{v}"
     );
 }
+
+#[test]
+fn settings_fail_on_sets_the_default_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    make_minimal_repo(dir.path(), "settings:\n  fail_on: warning\n");
+    // A design doc no arrow references: an `orphan` warning, nothing worse.
+    fs::create_dir_all(dir.path().join("docs/intent/lonely")).unwrap();
+    fs::write(
+        dir.path().join("docs/intent/lonely/lonely-design.md"),
+        "# Design: lonely\n\n## Decisions & Alternatives\n\n| Decision | Chosen | Alternatives | Rationale |\n| --- | --- | --- | --- |\n| Foo | Bar | Baz | Qux |\n",
+    )
+    .unwrap();
+
+    let (code, v) = check_with(dir.path(), &[]);
+    assert_eq!(code, Some(1), "settings.fail_on was not the default: {v}");
+    let (code, v) = check_with(dir.path(), &["--fail-on", "error"]);
+    assert_eq!(code, Some(0), "--fail-on did not win over settings: {v}");
+}
+
+#[test]
+fn no_baseline_ignores_the_settings_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_minimal_repo(root, "settings:\n  baseline: lid-baseline.json\n");
+    fs::write(root.join("src.ts"), "// @spec AUTH-404\n").unwrap();
+    let baseline = root.join("lid-baseline.json");
+    let (code, v) = check_with(root, &["--write-baseline", baseline.to_str().unwrap()]);
+    assert_eq!(
+        (code, &v["baseline"]["findings"]),
+        (Some(0), &serde_json::json!(1)),
+        "{v}"
+    );
+
+    let (code, v) = check_with(root, &[]);
+    assert_eq!(code, Some(0), "settings.baseline was not applied: {v}");
+    let (code, v) = check_with(root, &["--no-baseline"]);
+    assert_eq!(
+        code,
+        Some(1),
+        "--no-baseline still applied settings.baseline: {v}"
+    );
+}

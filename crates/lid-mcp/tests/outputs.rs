@@ -492,6 +492,51 @@ async fn check_leaves_out_what_a_baseline_records() {
     assert_eq!(v["findings"][0]["spec"], "AUTH-998", "{v}");
     assert_eq!(v["baseline"]["baselined"], 1, "{v}");
 
+    // An explicit baseline wins over settings.baseline, and "" turns it off.
+    write(
+        dir.path(),
+        "empty-baseline.json",
+        &lid_core::baseline::Baseline::from_findings(&[], &repo.root)
+            .to_json()
+            .unwrap(),
+    );
+    let index = dir.path().join("docs/arrows/index.yaml");
+    let text = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        format!("{text}settings:\n  baseline: empty-baseline.json\n"),
+    )
+    .unwrap();
+    let v = ok(
+        &c,
+        "lid_check",
+        json!({"project_root": root, "checks": checks, "baseline": "lid-baseline.json"}),
+    )
+    .await;
+    assert_eq!(
+        v["errors"], 1,
+        "settings.baseline won over the argument: {v}"
+    );
+    fs::write(
+        &index,
+        format!("{text}settings:\n  baseline: lid-baseline.json\n"),
+    )
+    .unwrap();
+    let v = ok(
+        &c,
+        "lid_check",
+        json!({"project_root": root, "checks": checks}),
+    )
+    .await;
+    assert_eq!(v["errors"], 1, "settings.baseline was not applied: {v}");
+    let v = ok(
+        &c,
+        "lid_check",
+        json!({"project_root": root, "checks": checks, "baseline": ""}),
+    )
+    .await;
+    assert_eq!(v["errors"], 2, "an empty baseline did not turn it off: {v}");
+
     let r = raw(
         &c,
         "lid_check",
