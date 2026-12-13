@@ -1374,6 +1374,51 @@ fn base_keeps_export_ignored_tests() {
     assert_eq!(specs, ["AUTH-002"], "{v}");
 }
 
+// @spec CLI-022, CORE-026
+#[test]
+fn base_ignores_a_repository_named_by_git_dir() {
+    if !have_git() {
+        eprintln!("git is not on PATH; skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = committed_project(dir.path());
+    fs::write(
+        root.join("docs/intent/auth/auth-specs.md"),
+        "# auth\n\n- [x] **AUTH-001**: ok.\n- [ ] **AUTH-002**: ok.\n",
+    )
+    .unwrap();
+    fs::write(root.join("tests/auth.test.ts"), "// @spec AUTH-001\n").unwrap();
+    git(dir.path(), &["commit", "-q", "-am", "drop links"]);
+    // A hook's repository with one commit, so HEAD~1 does not exist there.
+    let decoy = tempfile::tempdir().unwrap();
+    git(decoy.path(), &["init", "-q"]);
+    git(
+        decoy.path(),
+        &["commit", "-q", "--allow-empty", "-m", "decoy"],
+    );
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .env("GIT_DIR", decoy.path().join(".git"))
+        .env("GIT_WORK_TREE", decoy.path())
+        .arg("--root")
+        .arg(&root)
+        .args(["--json", "check", "--base", "HEAD~1"])
+        .output()
+        .unwrap();
+
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let specs: Vec<&str> = v["findings"]
+        .as_array()
+        .expect("lidc printed findings")
+        .iter()
+        .filter(|f| f["check"] == "lost-links")
+        .map(|f| f["spec"].as_str().unwrap())
+        .collect();
+    assert_eq!(specs, ["AUTH-002", "AUTH-003"], "{v}");
+}
+
 /// A project with three implemented specs, each cited from its own test
 /// file, and a JUnit report under `reports/` in which AUTH-001's test
 /// passes, AUTH-002's fails and AUTH-003's has no result.
