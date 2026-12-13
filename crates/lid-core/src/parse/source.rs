@@ -161,8 +161,9 @@ pub fn in_nested_project(root: &Path, path: &Path) -> bool {
 
 /// Whether [`scan_path_with`] on `root` would read the file at `path`,
 /// which need not exist (an unsaved buffer): it is under `root`, not in a
-/// nested LID project, not hidden, and not ignored by a `.ignore` or (in a
-/// git repository) `.gitignore` file from `root` down to its folder.
+/// nested LID project, not hidden, and not ignored by a `.ignore` file or,
+/// in a git repository, a `.gitignore` file, `.git/info/exclude` or the
+/// global excludes, including those above `root`.
 #[must_use]
 pub fn would_scan(root: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
@@ -177,24 +178,40 @@ pub fn would_scan(root: &Path, path: &Path) -> bool {
     {
         return false;
     }
-    let in_git = root.ancestors().any(|d| d.join(".git").exists());
-    let dirs: Vec<&Path> = path
-        .ancestors()
-        .skip(1)
-        .take_while(|d| d.starts_with(root))
-        .collect();
-    // As the walker ranks them: any `.ignore` before any `.gitignore`, and
-    // within each kind the deepest file that matches decides.
-    for name in [".ignore", ".gitignore"] {
-        if name == ".gitignore" && !in_git {
-            continue;
-        }
-        for dir in &dirs {
+    let dirs: Vec<&Path> = path.ancestors().skip(1).collect();
+    // `.gitignore` rules count only up to the repository's own folder, the
+    // nearest one holding `.git`, as the walker reads them.
+    let git_root = dirs.iter().position(|d| d.join(".git").exists());
+    let git_dirs = git_root.map_or(&[][..], |i| &dirs[..=i]);
+    // As the walker ranks them: any `.ignore` before any `.gitignore`, then
+    // the repository's `.git/info/exclude`, then the global excludes; within
+    // each kind the deepest file that matches decides.
+    for (name, scope) in [(".ignore", &dirs[..]), (".gitignore", git_dirs)] {
+        for dir in scope {
             let file = dir.join(name);
             if !file.is_file() {
                 continue;
             }
             let (matcher, _) = ignore::gitignore::Gitignore::new(&file);
+            match matcher.matched_path_or_any_parents(path, false) {
+                ignore::Match::Ignore(_) => return false,
+                ignore::Match::Whitelist(_) => return true,
+                ignore::Match::None => {}
+            }
+        }
+    }
+    if let Some(repo) = git_root.map(|i| dirs[i]) {
+        let mut exclude = ignore::gitignore::GitignoreBuilder::new(repo);
+        // A missing or unreadable exclude file adds no rules, as in the walk.
+        let _ = exclude.add(repo.join(".git/info/exclude"));
+        let exclude = exclude
+            .build()
+            .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
+        // The global matcher has no root, so it is given the path relative
+        // to the repository.
+        let (global, _) = ignore::gitignore::Gitignore::global();
+        let in_repo = path.strip_prefix(repo).unwrap_or(path);
+        for (matcher, path) in [(&exclude, path), (&global, in_repo)] {
             match matcher.matched_path_or_any_parents(path, false) {
                 ignore::Match::Ignore(_) => return false,
                 ignore::Match::Whitelist(_) => return true,
@@ -2013,6 +2030,30 @@ mod tests {
         assert!(citations[0].file.ends_with("a.rs"));
         assert!(citations[0].file.starts_with(root));
         assert_eq!(citations[0].id.as_str(), "A-001");
+    }
+
+    #[test]
+    fn would_scan_honours_ignore_rules_from_above_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        fs::create_dir_all(repo.join(".git/info")).unwrap();
+        fs::write(repo.join(".gitignore"), "generated/\n").unwrap();
+        fs::write(repo.join(".git/info/exclude"), "excluded/\n").unwrap();
+        let root = repo.join("svc");
+        for rel in [
+            "generated/tests/x_test.rs",
+            "excluded/tests/y_test.rs",
+            "src/z.rs",
+        ] {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "// @spec A-001\n").unwrap();
+        }
+        let scanned: Vec<PathBuf> = scan_path(&root).into_iter().map(|c| c.file).collect();
+        assert_eq!(scanned, [root.join("src/z.rs")]);
+        assert!(!would_scan(&root, &root.join("generated/tests/x_test.rs")));
+        assert!(!would_scan(&root, &root.join("excluded/tests/y_test.rs")));
+        assert!(would_scan(&root, &root.join("src/z.rs")));
     }
 
     /// Writes `content` at `root/rel` and returns the kinds `scan_path(root)`
