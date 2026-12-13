@@ -151,6 +151,47 @@ pub fn commit_of(dir: &Path, rev: &str) -> Result<String, GitError> {
     Ok(trimmed(&out.stdout))
 }
 
+/// Where git keeps the state of the checkout holding a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitDirs {
+    /// The checkout's own git directory, which holds its `HEAD`.
+    pub git_dir: PathBuf,
+    /// The directory every worktree of the repository shares, which holds
+    /// `refs/` and `packed-refs`.
+    pub common_dir: PathBuf,
+}
+
+/// The [`GitDirs`] of the checkout holding `dir`, as absolute paths. In a
+/// linked worktree, a submodule or a subdirectory of the work tree they
+/// lie outside `dir`.
+///
+/// # Errors
+/// [`GitError::NotFound`] without git, [`GitError::NotARepo`] when `dir`
+/// is in no git repository (or git is older than 2.31).
+pub fn git_dirs(dir: &Path) -> Result<GitDirs, GitError> {
+    let out = output(
+        git(dir).args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ]),
+        "git",
+    )?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.lines();
+    match (out.status.success(), lines.next(), lines.next()) {
+        (true, Some(git_dir), Some(common_dir)) => Ok(GitDirs {
+            git_dir: PathBuf::from(git_dir),
+            common_dir: PathBuf::from(common_dir),
+        }),
+        _ => Err(GitError::NotARepo {
+            path: dir.to_path_buf(),
+            stderr: trimmed(&out.stderr),
+        }),
+    }
+}
+
 /// Write the files of `commit` under `relative` into `dest` exactly as
 /// stored. `git archive` would apply the tree's `export-ignore` and
 /// `export-subst` attributes, so a base could lose its tests or have its
@@ -380,6 +421,27 @@ mod tests {
         for var in REPO_ENV {
             assert!(cleared.iter().any(|k| k == var), "{var} not cleared");
         }
+    }
+
+    #[test]
+    fn the_git_dirs_of_a_subdirectory_are_the_repository_s() {
+        if !have_git() {
+            eprintln!("git not on PATH; skipping");
+            return;
+        }
+        let repo = tempfile::tempdir().unwrap();
+        let top = repo.path().canonicalize().unwrap();
+        let sub = top.join("proj");
+        std::fs::create_dir_all(&sub).unwrap();
+        run(&top, &["init", "-q"]);
+        let dot_git = top.join(".git");
+        assert_eq!(
+            git_dirs(&sub).unwrap(),
+            GitDirs {
+                git_dir: dot_git.clone(),
+                common_dir: dot_git
+            }
+        );
     }
 
     #[test]

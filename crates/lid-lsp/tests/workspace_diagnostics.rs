@@ -230,6 +230,34 @@ impl Session {
         }
     }
 
+    /// Wait for the next `client/registerCapability` or
+    /// `client/unregisterCapability` request about `id`, answer it, and
+    /// return it. `None` when none arrives within `window`.
+    fn next_watcher_request(&mut self, id: &str, window: Duration) -> Option<Value> {
+        let deadline = Instant::now() + window;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let msg = self.rx.recv_timeout(left).ok()?;
+            let list = match msg["method"].as_str() {
+                Some("client/registerCapability") => "registrations",
+                // Sic: the LSP spelling.
+                Some("client/unregisterCapability") => "unregisterations",
+                _ => {
+                    self.record(&msg);
+                    continue;
+                }
+            };
+            // The server waits for the answer before it changes them again.
+            self.send(&json!({"jsonrpc": "2.0", "id": msg["id"], "result": null}));
+            let about = msg["params"][list]
+                .as_array()
+                .is_some_and(|regs| regs.iter().any(|r| r["id"] == id));
+            if about {
+                return Some(msg);
+            }
+        }
+    }
+
     /// Drain messages for `window`, recording them.
     fn drain(&self, window: Duration) {
         let deadline = Instant::now() + window;
@@ -733,6 +761,118 @@ fn the_files_settings_results_and_base_read_are_watched() {
             "**/.git/HEAD",
             "**/.git/refs/**",
             "**/.git/packed-refs"
+        ]
+    );
+}
+
+/// The globs of a `client/registerCapability` request's first registration.
+fn registered_globs(msg: &Value) -> Vec<String> {
+    msg["params"]["registrations"][0]["registerOptions"]["watchers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["globPattern"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn changing_the_settings_replaces_the_evidence_watchers() {
+    const ID: &str = "lid-evidence-watcher";
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("docs/arrows")).unwrap();
+    let index = root.join("docs/arrows/index.yaml");
+    let with_results =
+        |p: &str| format!("schema_version: 2\narrows: {{}}\nsettings:\n  results: [{p}]\n");
+    fs::write(&index, with_results("reports/*.xml")).unwrap();
+    let mut s = Session::start(&root);
+    let first = s.next_watcher_request(ID, TIMEOUT).expect("a registration");
+    assert_eq!(first["method"], "client/registerCapability");
+    assert_eq!(registered_globs(&first), ["**/reports/*.xml"]);
+
+    fs::write(&index, with_results("out/*.xml")).unwrap();
+    s.notify(
+        "workspace/didChangeWatchedFiles",
+        &json!({"changes": [{"uri": uri(&index), "type": 2}]}),
+    );
+    let gone = s
+        .next_watcher_request(ID, TIMEOUT)
+        .expect("an unregistration");
+    assert_eq!(gone["method"], "client/unregisterCapability", "{gone}");
+    let again = s.next_watcher_request(ID, TIMEOUT).expect("a registration");
+    assert_eq!(again["method"], "client/registerCapability", "{again}");
+    assert_eq!(registered_globs(&again), ["**/out/*.xml"]);
+
+    // A reload that leaves the settings alone asks nothing.
+    let unrelated = root.join("notes.md");
+    fs::write(&unrelated, "# notes\n").unwrap();
+    s.save(&unrelated);
+    let none = s.next_watcher_request(ID, Duration::from_secs(2));
+    assert!(none.is_none(), "{none:?}");
+
+    // Nothing left to watch: unregistered, not registered again.
+    fs::write(&index, "schema_version: 2\narrows: {}\n").unwrap();
+    s.save(&index);
+    let gone = s
+        .next_watcher_request(ID, TIMEOUT)
+        .expect("an unregistration");
+    assert_eq!(gone["method"], "client/unregisterCapability", "{gone}");
+    let none = s.next_watcher_request(ID, Duration::from_secs(2));
+    assert!(none.is_none(), "{none:?}");
+}
+
+/// Run git in `dir`, ignoring a repository the environment names (git
+/// sets `GIT_DIR` in hooks).
+#[cfg(unix)]
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_COMMON_DIR")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+// Unix paths.
+#[cfg(unix)]
+#[test]
+fn the_refs_of_a_checkout_whose_git_dir_is_elsewhere_are_watched() {
+    // In a linked worktree or a submodule `.git` is a file and HEAD and
+    // the refs sit outside the workspace, where `**/.git/HEAD` matches
+    // nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let top = fs::canonicalize(dir.path()).unwrap();
+    let (work, store) = (top.join("work"), top.join("store"));
+    let separate = format!("--separate-git-dir={}", store.display());
+    git(&top, &["init", "-q", &separate, work.to_str().unwrap()]);
+    assert!(work.join(".git").is_file());
+    fs::create_dir_all(work.join("docs/arrows")).unwrap();
+    fs::write(
+        work.join("docs/arrows/index.yaml"),
+        "schema_version: 2\narrows: {}\nsettings:\n  base: HEAD\n",
+    )
+    .unwrap();
+    let s = Session::start(&work);
+    let reg = s.wait_registration("lid-evidence-watcher");
+    let globs: Vec<&str> = reg["registerOptions"]["watchers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["globPattern"].as_str().unwrap())
+        .collect();
+    let store = store.to_str().unwrap();
+    assert_eq!(
+        globs,
+        [
+            format!("{store}/HEAD"),
+            format!("{store}/refs/**"),
+            format!("{store}/packed-refs")
         ]
     );
 }

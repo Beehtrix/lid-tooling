@@ -47,6 +47,7 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use lid_core::checks::{CheckId, Finding};
+use lid_core::git::GitDirs;
 use lid_core::lost_links::BaseCache;
 use lid_core::{DocStore, LidError, LidRepo};
 use tokio::sync::{Mutex, OnceCell, RwLock};
@@ -61,12 +62,12 @@ use tower_lsp::lsp_types::{
     ExecuteCommandParams, FileSystemWatcher, GlobPattern, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
     InitializeResult, InitializedParams, Location, MessageType, OneOf, PrepareRenameResponse,
-    ReferenceParams, Registration, RenameOptions, RenameParams, SemanticTokensFullOptions,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
-    SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Unregistration, Url, WorkDoneProgressOptions,
-    WorkspaceEdit, WorkspaceSymbolParams,
+    ReferenceParams, Registration, RelativePattern, RenameOptions, RenameParams,
+    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SymbolInformation,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, Unregistration,
+    Url, WorkDoneProgressOptions, WorkspaceEdit, WorkspaceSymbolParams,
 };
 use tower_lsp::{Client, LanguageServer};
 
@@ -101,7 +102,9 @@ type Loader = fn(&Path, &StdMutex<BaseCache>) -> Load;
 
 /// The outcome of loading the repo and running every check.
 enum Load {
-    Loaded(Box<LidRepo>, WorkspaceMap),
+    /// The repo, its findings, and with `settings.base` where git keeps
+    /// its refs.
+    Loaded(Box<LidRepo>, WorkspaceMap, Option<GitDirs>),
     /// No `docs/arrows/index.yaml` at or above the start path.
     NotALidRepo,
     /// The repo at `root` failed to load: the error as diagnostics.
@@ -149,7 +152,14 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
                 }
             }
             let map = wsd::group_findings(&repo.root, &findings);
-            Load::Loaded(Box::new(repo), map)
+            let git = repo.settings().base.is_some().then(|| {
+                lid_core::git::git_dirs(&repo.root)
+                    .inspect_err(
+                        |e| tracing::warn!(error = %e, "the base's git refs are not watched"),
+                    )
+                    .ok()
+            });
+            Load::Loaded(Box::new(repo), map, git.flatten())
         }
         Err(LidError::NotALidRepo { .. }) => Load::NotALidRepo,
         Err(e) => {
@@ -377,10 +387,11 @@ const EVIDENCE_WATCHER: &str = "lid-evidence-watcher";
 /// What the project reads that only its own files name, as watcher globs:
 /// the test and code paths its arrow docs declare, which hold citations in
 /// files of any extension; the JUnit files `settings.results` names; and
-/// with `settings.base` the git refs that can move it. A change there
-/// reloads the project, so re-running the tests or moving the base
-/// refreshes `proven-coverage` and `lost-links`.
-fn evidence_globs(repo: &LidRepo) -> Vec<String> {
+/// with `settings.base` the git refs that can move it, at their absolute
+/// paths in `git` (a linked worktree or a submodule keeps them outside the
+/// workspace). A change there reloads the project, so re-running the tests
+/// or moving the base refreshes `proven-coverage` and `lost-links`.
+fn evidence_globs(repo: &LidRepo, git: Option<&GitDirs>) -> Vec<String> {
     let settings = repo.settings();
     let classifier = lid_core::parse::source::PathClassifier::from_arrow_docs(&repo.arrow_docs);
     let mut globs: Vec<String> = classifier
@@ -399,9 +410,46 @@ fn evidence_globs(repo: &LidRepo) -> Vec<String> {
         }
     }));
     if settings.base.is_some() {
-        globs.extend(["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"].map(str::to_owned));
+        match git {
+            Some(git) => globs.extend(
+                [
+                    git.git_dir.join("HEAD"),
+                    git.common_dir.join("refs").join("**"),
+                    git.common_dir.join("packed-refs"),
+                ]
+                .map(|p| p.to_string_lossy().into_owned()),
+            ),
+            // Git could not say: where a plain checkout keeps them.
+            None => globs.extend(
+                ["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"].map(str::to_owned),
+            ),
+        }
     }
     globs
+}
+
+/// `glob` as a watcher. A client matches a plain glob only inside the
+/// workspace, so an absolute one, which may lie outside it, becomes a
+/// pattern relative to its directory when the client takes those.
+fn watcher(glob: &str, relative_patterns: bool) -> FileSystemWatcher {
+    let path = Path::new(glob);
+    let relative = path
+        .parent()
+        .zip(path.file_name())
+        .filter(|_| relative_patterns && path.is_absolute())
+        .and_then(|(dir, name)| {
+            Some(RelativePattern {
+                base_uri: OneOf::Right(Url::from_directory_path(dir).ok()?),
+                pattern: name.to_string_lossy().into_owned(),
+            })
+        });
+    FileSystemWatcher {
+        glob_pattern: relative.map_or_else(
+            || GlobPattern::String(glob.to_owned()),
+            GlobPattern::Relative,
+        ),
+        kind: None,
+    }
 }
 
 /// The language server: a handle on [`State`], which a spawned reload can
@@ -431,6 +479,8 @@ pub struct State {
     /// Whether the client accepts snippet completions, from `initialize`.
     /// The LSP spec forbids sending snippets to a client that did not say so.
     snippet_support: AtomicBool,
+    /// Whether the client takes relative watcher patterns, from `initialize`.
+    relative_pattern_support: AtomicBool,
     /// Whether the client accepts `workspace/codeLens/refresh`, from `initialize`.
     code_lens_refresh: AtomicBool,
     /// Whether the client asked for `lid/checkSummary`
@@ -521,6 +571,7 @@ impl State {
             repo: RwLock::new(None),
             repo_root: OnceCell::new(),
             snippet_support: AtomicBool::new(false),
+            relative_pattern_support: AtomicBool::new(false),
             code_lens_refresh: AtomicBool::new(false),
             check_summary: AtomicBool::new(false),
             last_summary: Mutex::new(None),
@@ -550,8 +601,9 @@ impl State {
     /// Watch what only `repo`'s own files name ([`evidence_globs`]),
     /// replacing the watchers registered for the previous load. Spawned, like the other client requests: awaiting
     /// one in a handler blocks the dispatch loop that delivers its answer.
-    fn watch_evidence(&self, repo: &LidRepo) {
-        let globs = evidence_globs(repo);
+    fn watch_evidence(&self, repo: &LidRepo, git: Option<&GitDirs>) {
+        let globs = evidence_globs(repo, git);
+        let relative_patterns = self.relative_pattern_support.load(Ordering::Relaxed);
         let client = self.client.clone();
         let registered = Arc::clone(&self.evidence_watchers);
         tokio::spawn(async move {
@@ -574,10 +626,7 @@ impl State {
             }
             let watchers = globs
                 .iter()
-                .map(|glob| FileSystemWatcher {
-                    glob_pattern: GlobPattern::String(glob.clone()),
-                    kind: None,
-                })
+                .map(|glob| watcher(glob, relative_patterns))
                 .collect();
             let opts = DidChangeWatchedFilesRegistrationOptions { watchers };
             let reg = Registration {
@@ -633,10 +682,10 @@ impl State {
             return self.repo.read().await.clone();
         }
         match loaded {
-            Ok(Load::Loaded(repo, map)) => {
+            Ok(Load::Loaded(repo, map, git)) => {
                 tracing::info!(root = ?repo.root, "LID repo discovered");
                 *self.last_load_error.lock().await = None;
-                self.watch_evidence(&repo);
+                self.watch_evidence(&repo, git.as_ref());
                 let arc = self.store_repo(repo).await;
                 // A second first-discovery (two requests racing) finds the
                 // same findings: publish only what changed.
@@ -729,10 +778,10 @@ impl State {
             return Reload::Superseded;
         }
         match loaded {
-            Load::Loaded(repo, map) => {
+            Load::Loaded(repo, map, git) => {
                 tracing::info!(root = ?repo.root, "LID repo reloaded");
                 *self.last_load_error.lock().await = None;
-                self.watch_evidence(&repo);
+                self.watch_evidence(&repo, git.as_ref());
                 self.store_repo(repo).await;
                 let summary = self.summarize(&map);
                 self.publish_workspace_locked(map, false, summary).await;
@@ -1134,6 +1183,15 @@ impl LanguageServer for LidServer {
             .and_then(|i| i.snippet_support)
             .unwrap_or(false);
         self.snippet_support.store(snippets, Ordering::Relaxed);
+        let relative_patterns = params
+            .capabilities
+            .workspace
+            .as_ref()
+            .and_then(|w| w.did_change_watched_files.as_ref())
+            .and_then(|w| w.relative_pattern_support)
+            .unwrap_or(false);
+        self.relative_pattern_support
+            .store(relative_patterns, Ordering::Relaxed);
         let lens_refresh = params
             .capabilities
             .workspace
@@ -1660,7 +1718,10 @@ mod tests {
         }
         let repo = LidRepo::discover(root).unwrap();
         let mut globs = globset::GlobSetBuilder::new();
-        for glob in watcher_globs().into_iter().chain(evidence_globs(&repo)) {
+        for glob in watcher_globs()
+            .into_iter()
+            .chain(evidence_globs(&repo, None))
+        {
             globs.add(globset::Glob::new(&glob).unwrap());
         }
         let globs = globs.build().unwrap();
@@ -1883,7 +1944,7 @@ mod tests {
             "settings:\n  results: [reports/*.xml, ./build/test-results/**/*.xml]\n  base: main\n",
         );
         assert_eq!(
-            evidence_globs(&repo),
+            evidence_globs(&repo, None),
             [
                 "**/reports/*.xml",
                 "**/build/test-results/**/*.xml",
@@ -1893,7 +1954,86 @@ mod tests {
             ]
         );
         let (_dir, repo) = repo_with_settings("");
-        assert_eq!(evidence_globs(&repo), Vec::<String>::new());
+        assert_eq!(evidence_globs(&repo, None), Vec::<String>::new());
+    }
+
+    // Unix paths.
+    #[cfg(unix)]
+    #[test]
+    fn the_base_refs_are_watched_where_git_keeps_them() {
+        let (_dir, repo) = repo_with_settings("settings:\n  base: main\n");
+        let git = GitDirs {
+            git_dir: PathBuf::from("/repo/.git/worktrees/w"),
+            common_dir: PathBuf::from("/repo/.git"),
+        };
+        let globs = evidence_globs(&repo, Some(&git));
+        assert_eq!(
+            globs,
+            [
+                "/repo/.git/worktrees/w/HEAD",
+                "/repo/.git/refs/**",
+                "/repo/.git/packed-refs"
+            ]
+        );
+        // Outside the workspace only a relative pattern is matched.
+        let relative: Vec<_> = globs
+            .iter()
+            .map(|g| watcher(g, true).glob_pattern)
+            .collect();
+        let pattern = |base: &str, pattern: &str| {
+            GlobPattern::Relative(RelativePattern {
+                base_uri: OneOf::Right(Url::from_directory_path(base).unwrap()),
+                pattern: pattern.to_owned(),
+            })
+        };
+        assert_eq!(
+            relative,
+            [
+                pattern("/repo/.git/worktrees/w", "HEAD"),
+                pattern("/repo/.git/refs", "**"),
+                pattern("/repo/.git", "packed-refs"),
+            ]
+        );
+        assert_eq!(
+            watcher("/repo/.git/HEAD", false).glob_pattern,
+            GlobPattern::String("/repo/.git/HEAD".to_owned())
+        );
+        assert_eq!(
+            watcher("**/reports/*.xml", true).glob_pattern,
+            GlobPattern::String("**/reports/*.xml".to_owned())
+        );
+    }
+
+    /// Run git in `dir` with a fixed identity, ignoring a repository the
+    /// environment names (git sets `GIT_DIR` in hooks).
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_COMMON_DIR")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=lid", "-c", "user.email=lid@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn a_reload_reuses_the_base_project_while_its_commit_stays() {
+        let (dir, _repo) = repo_with_settings("settings:\n  base: HEAD\n");
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["add", "-A"]);
+        git(dir.path(), &["commit", "-q", "-m", "base"]);
+        let cache = StdMutex::new(BaseCache::default());
+        for _ in 0..2 {
+            assert!(matches!(load(dir.path(), &cache), Load::Loaded(..)));
+        }
+        assert_eq!(cache.lock().unwrap().extractions(), 1);
     }
 
     #[test]
