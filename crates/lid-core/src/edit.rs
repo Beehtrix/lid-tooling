@@ -315,9 +315,9 @@ pub fn add_spec(
 /// when one is given rather than at the end of the file.
 ///
 /// The segment must be registered in `index.yaml`, and the ID must start with
-/// the specs file's prefix: its declared `prefix:`, else the prefix its
-/// existing specs use; a file with neither (or a new file) accepts the ID's
-/// own prefix.
+/// the specs file's prefix: its declared `prefix:`, else its design doc's,
+/// else the prefix its existing specs use; a file with neither a declared
+/// prefix nor specs (or a new file) accepts the ID's own prefix.
 ///
 /// # Errors
 /// As [`add_spec`], plus [`EditError::SegmentNotFound`] for a segment not in
