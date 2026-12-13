@@ -574,6 +574,26 @@ struct CommentSyntax {
     /// `` `…` `` strings hold `${…}` interpolations, which may contain
     /// quotes and nested templates.
     templates: bool,
+    /// The byte that escapes the next one inside a string: `\\` in most
+    /// languages, `` ` `` in PowerShell, none in SQL.
+    escape: Option<u8>,
+    /// Whether [`Self::escape`] works inside `'…'` too; shell and
+    /// PowerShell single-quoted strings are literal.
+    single_quote_escapes: bool,
+    /// Whether [`Self::escape`] also escapes the next byte outside strings,
+    /// as in shell (`\"`) and PowerShell (`` `" ``).
+    code_escapes: bool,
+}
+
+impl CommentSyntax {
+    /// The escape byte inside a string delimited by `q`.
+    fn escape_in(&self, q: u8) -> Option<u8> {
+        if q == b'\'' && !self.single_quote_escapes {
+            None
+        } else {
+            self.escape
+        }
+    }
 }
 
 static C_LIKE: CommentSyntax = CommentSyntax {
@@ -585,6 +605,9 @@ static C_LIKE: CommentSyntax = CommentSyntax {
     multi_line: b"`",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static RUST: CommentSyntax = CommentSyntax {
@@ -596,6 +619,9 @@ static RUST: CommentSyntax = CommentSyntax {
     multi_line: b"\"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static JS_LIKE: CommentSyntax = CommentSyntax {
@@ -607,6 +633,9 @@ static JS_LIKE: CommentSyntax = CommentSyntax {
     multi_line: b"`",
     docstrings: false,
     templates: true,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static HASH: CommentSyntax = CommentSyntax {
@@ -618,6 +647,20 @@ static HASH: CommentSyntax = CommentSyntax {
     multi_line: b"\"",
     docstrings: true,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
+};
+
+static SHELL: CommentSyntax = CommentSyntax {
+    single_quote_escapes: false,
+    code_escapes: true,
+    ..HASH
+};
+
+static POWERSHELL: CommentSyntax = CommentSyntax {
+    escape: Some(b'`'),
+    ..SHELL
 };
 
 static ZIG: CommentSyntax = CommentSyntax {
@@ -629,6 +672,9 @@ static ZIG: CommentSyntax = CommentSyntax {
     multi_line: b"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static PHP: CommentSyntax = CommentSyntax {
@@ -640,6 +686,9 @@ static PHP: CommentSyntax = CommentSyntax {
     multi_line: b"\"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static HCL: CommentSyntax = CommentSyntax {
@@ -651,6 +700,9 @@ static HCL: CommentSyntax = CommentSyntax {
     multi_line: b"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static SQL: CommentSyntax = CommentSyntax {
@@ -662,6 +714,9 @@ static SQL: CommentSyntax = CommentSyntax {
     multi_line: b"",
     docstrings: false,
     templates: false,
+    escape: None,
+    single_quote_escapes: false,
+    code_escapes: false,
 };
 
 static LUA: CommentSyntax = CommentSyntax {
@@ -673,6 +728,9 @@ static LUA: CommentSyntax = CommentSyntax {
     multi_line: b"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 /// `'` as char literal keeps primes (`x'`) from opening a string.
@@ -685,6 +743,9 @@ static HASKELL: CommentSyntax = CommentSyntax {
     multi_line: b"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 static LISP: CommentSyntax = CommentSyntax {
@@ -696,6 +757,9 @@ static LISP: CommentSyntax = CommentSyntax {
     multi_line: b"\"",
     docstrings: false,
     templates: false,
+    escape: Some(b'\\'),
+    single_quote_escapes: true,
+    code_escapes: false,
 };
 
 /// Every extension [`comment_syntax_for`] knows, in its order: the files
@@ -719,7 +783,10 @@ fn comment_syntax_for(path: &Path) -> Option<&'static CommentSyntax> {
         | "h" | "hpp" => Some(&C_LIKE),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" | "proto" | "dart"
         | "groovy" | "gradle" => Some(&JS_LIKE),
-        "py" | "rb" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "ex" | "exs" => Some(&HASH),
+        // fish keeps `\` escapes inside `'…'`, as the Python rules do.
+        "py" | "rb" | "fish" | "ex" | "exs" => Some(&HASH),
+        "sh" | "bash" | "zsh" => Some(&SHELL),
+        "ps1" => Some(&POWERSHELL),
         "zig" => Some(&ZIG),
         "php" => Some(&PHP),
         "tf" | "hcl" => Some(&HCL),
@@ -772,7 +839,7 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
             return Some(0);
         }
         Carry::Quote(b'`') if syntax.templates => template_end(bytes, 0)?,
-        Carry::Quote(q) => string_end(bytes, 0, q)?,
+        Carry::Quote(q) => string_end(bytes, 0, q, syntax.escape_in(q))?,
         Carry::Docstring(q) => match find(bytes, 0, &[q, q, q]) {
             Some(k) => k + 3,
             // A docstring line is read on its own, as it always was.
@@ -797,6 +864,10 @@ fn scan_code(
     while i < bytes.len() {
         let b = bytes[i];
         // Byte-wise: `i` may sit inside a multi-byte character here.
+        if syntax.code_escapes && Some(b) == syntax.escape {
+            i += 2;
+            continue;
+        }
         let rest = &bytes[i..];
         if syntax
             .line_openers
@@ -877,7 +948,7 @@ fn scan_code(
         let end = if b == b'`' && syntax.templates {
             template_end(bytes, i + 1)
         } else {
-            string_end(bytes, i + 1, b)
+            string_end(bytes, i + 1, b, syntax.escape_in(b))
         };
         let Some(end) = end else {
             if syntax.multi_line.contains(&b) {
@@ -892,11 +963,11 @@ fn scan_code(
 
 /// The index just past the unescaped `q` that closes a string whose body
 /// starts at `from`, if the line has one.
-fn string_end(bytes: &[u8], from: usize, q: u8) -> Option<usize> {
+fn string_end(bytes: &[u8], from: usize, q: u8, escape: Option<u8>) -> Option<usize> {
     let mut i = from;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' => i += 2,
+            b if Some(b) == escape => i += 2,
             b if b == q => return Some(i + 1),
             _ => i += 1,
         }
@@ -978,7 +1049,7 @@ fn interpolation_end(bytes: &[u8], from: usize) -> Option<usize> {
                 }
             }
             q @ (b'"' | b'\'') => {
-                i = string_end(bytes, i + 1, q)?;
+                i = string_end(bytes, i + 1, q, Some(b'\\'))?;
                 continue;
             }
             b'`' => {
@@ -1542,6 +1613,13 @@ mod tests {
                 Some("A-001"),
             ),
             ("# @spec A-001", "src/x.rs", None),
+            ("/* @spec A-001 */", "src/x.php", Some("A-001")),
+            ("/* @spec A-001 */", "infra/x.tf", Some("A-001")),
+            ("/* @spec A-001 */", "src/x.lua", None),
+            ("/* @spec A-001 */", "src/x.hs", None),
+            ("/* @spec A-001 */", "src/x.zig", None),
+            ("/* @spec A-001 */", "src/x.clj", None),
+            ("/* @spec A-001 */", "src/x.sh", None),
         ] {
             let found = scan(content, path);
             let got: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
@@ -1551,6 +1629,28 @@ mod tests {
                 "{path}: {content}"
             );
             assert!(found.iter().all(|c| c.kind == CitationKind::Code), "{path}");
+        }
+    }
+
+    /// Shell `'…'` and SQL strings have no escapes, a shell `\` outside a
+    /// string escapes the next byte, and PowerShell escapes with a backtick.
+    #[test]
+    fn string_escapes_follow_the_language() {
+        for (content, path, line) in [
+            (r"echo 'it'\''s' # @spec A-001", "src/x.sh", 1),
+            ("grep -c \\\" f\n# @spec A-001", "src/x.sh", 2),
+            (r"echo 'C:\' # @spec A-001", "src/x.sh", 1),
+            (r#"$s = "a`"b" # @spec A-001"#, "src/x.ps1", 1),
+            (r"$p = 'C:\' # @spec A-001", "src/x.ps1", 1),
+            (
+                r"SELECT * FROM f WHERE p = 'C:\' -- @spec A-001",
+                "db/x.sql",
+                1,
+            ),
+        ] {
+            let found = scan(content, path);
+            let got: Vec<(usize, &str)> = found.iter().map(|c| (c.line, c.id.as_str())).collect();
+            assert_eq!(got, [(line, "A-001")], "{path}: {content}");
         }
     }
 
