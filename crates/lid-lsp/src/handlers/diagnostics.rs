@@ -26,7 +26,7 @@ use super::workspace_diagnostics::finding_to_diagnostic;
 use lid_core::checks::{Finding, coverage, reverse_orphan, spec_status_counts};
 use lid_core::model::{CitationKind, SpecStatus};
 use lid_core::parse::markdown::spec_line_matches;
-use lid_core::parse::source::{PathClassifier, find_citations_in_text, in_nested_project};
+use lid_core::parse::source::{PathClassifier, find_citations_in_text, would_scan};
 use lid_core::{LidRepo, SpecId};
 use tower_lsp::lsp_types::{Diagnostic, Range};
 
@@ -65,11 +65,12 @@ fn to_diagnostics(repo: &LidRepo, findings: Vec<(Finding, Range)>) -> Vec<Diagno
 ///
 /// Empty result when the buffer has no citations, every cited ID is
 /// defined, the file is not code or a test (a `@spec` mention in
-/// documentation is an example, as `lid-core` treats it), or the file
-/// belongs to a nested LID project (which the workspace scan skips).
+/// documentation is an example, as `lid-core` treats it), or the
+/// workspace scan leaves the file out (a nested LID project, a hidden or
+/// ignored path).
 #[must_use]
 pub fn diagnostics_for_buffer(repo: &LidRepo, path: &Path, text: &str) -> Vec<Diagnostic> {
-    if in_nested_project(&repo.root, path) {
+    if !would_scan(&repo.root, &repo.root.join(path)) {
         return Vec::new();
     }
     let rel = path.strip_prefix(&repo.root).unwrap_or(path);
@@ -621,5 +622,22 @@ mod tests {
         let outer = dir.path().join("tests/t.rs");
         let diags = diagnostics_for_buffer(&repo, &outer, "// @spec INNER-001\n");
         assert_eq!(diags.len(), 1, "outer buffer not flagged: {diags:?}");
+    }
+
+    #[test]
+    fn a_buffer_the_workspace_scan_leaves_out_is_not_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        // `.gitignore` applies only inside a git repository.
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "dist/\n").unwrap();
+        let mut repo = repo_with_spec("AUTH-001");
+        repo.root = dir.path().to_path_buf();
+        for rel in [".github/scripts/release.ts", "dist/app.js"] {
+            let diags = diagnostics_for_buffer(&repo, &dir.path().join(rel), "// @spec NOPE-001\n");
+            assert!(diags.is_empty(), "{rel} flagged: {diags:?}");
+        }
+        let diags =
+            diagnostics_for_buffer(&repo, &dir.path().join("src/app.js"), "// @spec NOPE-001\n");
+        assert_eq!(diags.len(), 1, "scanned buffer not flagged: {diags:?}");
     }
 }
