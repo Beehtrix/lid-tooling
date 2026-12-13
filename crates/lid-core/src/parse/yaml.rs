@@ -10,7 +10,7 @@ use std::path::Path;
 use crate::error::{LidError, Result};
 use serde_yaml_ng::Value;
 
-use crate::model::{ArrowIndex, IndexProblem, SegmentId};
+use crate::model::{ArrowIndex, IndexProblem, SegmentId, Status};
 
 /// Load an [`ArrowIndex`] from a YAML file on disk.
 ///
@@ -116,10 +116,6 @@ fn invalid_segment_id(key: &Value, segment: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-const STATUSES: [&str; 9] = [
-    "UNMAPPED", "MAPPED", "AUDITED", "OK", "PARTIAL", "BROKEN", "STALE", "OBSOLETE", "MERGED",
-];
-
 /// Find what the lenient fields of [`ArrowIndex`] repair, so each repair is
 /// reported. The rules here and there must agree:
 ///
@@ -176,11 +172,11 @@ fn repair(value: &mut Value) -> Vec<IndexProblem> {
                 None | Some(Value::Null) => Some(format!(
                     "segment `{name}` has no `status`; it was read as UNMAPPED"
                 )),
-                Some(Value::String(s)) if STATUSES.contains(&s.as_str()) => None,
+                Some(Value::String(s)) if Status::ALL.iter().any(|st| st.as_str() == s) => None,
                 Some(other) => Some(format!(
                     "segment `{name}` has status `{}`, which is not one of {}; it was read as UNMAPPED",
                     serde_yaml_ng::to_string(other).unwrap_or_default().trim(),
-                    STATUSES.join(", ")
+                    Status::ALL.map(Status::as_str).join(", ")
                 )),
             };
             if let Some(message) = message {
@@ -308,6 +304,22 @@ arrows:
             "{:?}",
             idx.problems
         );
+    }
+
+    #[test]
+    fn every_status_loads_without_a_problem() {
+        for status in Status::ALL {
+            let yaml = format!(
+                "schema_version: 1\narrows:\n  auth:\n    status: {}\n    detail: auth.md\n",
+                status.as_str()
+            );
+            let idx = parse(&yaml).unwrap();
+            assert!(idx.problems.is_empty(), "{status:?}: {:?}", idx.problems);
+            assert_eq!(
+                idx.arrows[&SegmentId::parse("auth").unwrap()].status,
+                status
+            );
+        }
     }
 
     #[test]

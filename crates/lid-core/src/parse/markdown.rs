@@ -49,7 +49,7 @@ static SPEC_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
 #[allow(clippy::expect_used)] // constant pattern; compilation is infallible
 static SPEC_SHAPED_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(?P<indent>\s*)(?P<bullet>[-*+])(?P<gap>\s*)\[(?P<marker>[^\]]?)\]\s*\*\*\s*(?P<id>[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+)(?P<colon>:?)\s*\*\*(?P<rest>.*)$",
+        r"^(?P<indent>\s*)(?P<bullet>[-*+])(?P<gap>\s*)`?\[(?P<marker>[^\]]?)\]`?\s*\*\*\s*(?P<id>[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+)(?P<colon>:?)\s*\*\*(?P<rest>.*)$",
     )
     .expect("SPEC_SHAPED_RE compiles")
 });
@@ -1630,10 +1630,44 @@ some prose
                     id: "AUTH-001".into(),
                 },
             ),
+            (
+                "- `[X]` **CORE-040**: backtick capital X",
+                R::BadMarker { marker: "X".into() },
+            ),
+            (
+                "- `[x]` **core-040**: backtick lower-case",
+                R::LowercaseId {
+                    id: "core-040".into(),
+                },
+            ),
         ];
         for (line, reason) in cases {
             assert_eq!(near_miss(line), vec![(2, reason)], "{line}");
         }
+    }
+
+    #[test]
+    fn backtick_spec_lines_load_and_rewrites_keep_the_form() {
+        let line = "- `[x]` **AUTH-001**: a.";
+        let m = find_spec_line_match(line).unwrap();
+        assert_eq!(m.marker_byte_range, 4..5);
+        assert!(m.backticks);
+        assert_eq!(m.status, SpecStatus::Implemented);
+        let id = SpecId::parse("AUTH-001").unwrap();
+        let text = format!("# s\n\n{line}\n");
+        assert_eq!(
+            update_spec_status_in_text(&text, &id, SpecStatus::Open).unwrap(),
+            "# s\n\n- `[ ]` **AUTH-001**: a.\n"
+        );
+        assert_eq!(
+            update_spec_text_in_text(&text, &id, "b.").unwrap(),
+            "# s\n\n- `[x]` **AUTH-001**: b.\n"
+        );
+        let f = parse(&text);
+        assert_eq!(f.specs.len(), 1);
+        assert_eq!(f.specs[0].id, id);
+        assert_eq!(f.specs[0].status, SpecStatus::Implemented);
+        assert_eq!(f.malformed.len(), 0);
     }
 
     #[test]

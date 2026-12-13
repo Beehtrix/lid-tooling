@@ -642,9 +642,12 @@ fn append_spec_line(
     prefix: Option<&str>,
     section: Option<&str>,
 ) -> Result<(), EditError> {
-    let line = markdown::render_spec_line(spec_id, SpecStatus::Open, text) + "\n";
     if path.exists() {
         let mut existing = std::fs::read_to_string(path)?;
+        let backticks = markdown::spec_line_matches(&existing)
+            .next()
+            .is_some_and(|(_, m)| m.backticks);
+        let line = markdown::render_spec_line_as(spec_id, SpecStatus::Open, text, backticks) + "\n";
         if !existing.ends_with('\n') {
             existing.push('\n');
         }
@@ -668,7 +671,8 @@ fn append_spec_line(
             .unwrap_or("segment")
             .trim_end_matches("-specs");
         let frontmatter = prefix.map_or(String::new(), |p| format!("---\nprefix: {p}\n---\n\n"));
-        atomic_write(path, &format!("{frontmatter}# {seg} specs\n\n{line}"))?;
+        let line = markdown::render_spec_line(spec_id, SpecStatus::Open, text);
+        atomic_write(path, &format!("{frontmatter}# {seg} specs\n\n{line}\n"))?;
         Ok(())
     }
 }
@@ -1713,6 +1717,33 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn add_spec_keeps_the_backtick_form_of_the_file() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let body =
+            "# s\n\n## Auth\n\n- `[x]` **AUTH-001**: a.\n- `[ ]` **AUTH-002**: b.\n\n## Other\n";
+        std::fs::write(&path, body).unwrap();
+        add_spec_in(
+            &reload(&repo),
+            &seg("auth"),
+            &spec("AUTH-003"),
+            "c.",
+            Some("Auth"),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# s\n\n## Auth\n\n- `[x]` **AUTH-001**: a.\n- `[ ]` **AUTH-002**: b.\n- `[ ]` **AUTH-003**: c.\n\n## Other\n"
+        );
+        add_spec(&reload(&repo), &seg("auth"), &spec("AUTH-004"), "d.").unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .ends_with("## Other\n- `[ ]` **AUTH-004**: d.\n")
+        );
     }
 
     #[test]
