@@ -106,6 +106,10 @@ pub fn project_at(root: &Path, rev: &str) -> Result<(tempfile::TempDir, PathBuf)
         .map_err(io_err(&std::env::temp_dir()))?;
 
     extract(&toplevel, &commit, &relative, dir.path(), rev)?;
+    // Discovery applies `.gitignore` only inside a git repository, as it
+    // does at HEAD; the marker also stops it at the snapshot's top.
+    let marker = dir.path().join(".git");
+    std::fs::create_dir(&marker).map_err(io_err(&marker))?;
     let project = dir.path().join(relative);
     Ok((dir, project))
 }
@@ -186,7 +190,7 @@ fn extract(
             continue;
         }
         let path = tree_path(path);
-        if path.strip_prefix(relative).is_ok_and(wanted) {
+        if path.strip_prefix(relative).is_ok_and(wanted) || ancestor_ignore_file(&path, relative) {
             files.push((String::from_utf8_lossy(oid).into_owned(), path));
         }
     }
@@ -211,9 +215,19 @@ fn tree_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// A `.gitignore` or `.ignore` in a directory above the project, which
+/// discovery at HEAD honours too.
+fn ancestor_ignore_file(path: &Path, relative: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    dir != relative && relative.starts_with(dir) && (name == ".gitignore" || name == ".ignore")
+}
+
 /// LID never reads hidden files, so leave them out: one that cannot be
 /// created here (a fixture `.aws/` or `.zshenv`) must not fail the run.
-/// `.gitignore` and `.ignore` are kept, since discovery honours them.
+/// Hidden directories go entirely; hidden files starting with `g` or `i`
+/// stay, which keeps `.gitignore` and `.ignore` for discovery.
 fn wanted(inner: &Path) -> bool {
     let mut components = inner.components().peekable();
     while let Some(component) = components.next() {
@@ -441,5 +455,40 @@ mod tests {
             project_at(plain.path(), "--all"),
             Err(GitError::UnknownRevision { .. })
         ));
+    }
+
+    #[test]
+    fn hidden_files_are_left_out_relative_to_the_project() {
+        if !have_git() {
+            eprintln!("git not on PATH; skipping");
+            return;
+        }
+        let repo = tempfile::tempdir().unwrap();
+        // Under a hidden directory of the repository, so only the project's
+        // own path components may decide what is hidden.
+        let sub = repo.path().join(".foo/proj");
+        for file in [
+            ".zshenv",
+            "sub/.aws/config",
+            ".github/ci.yml",
+            ".gitignore",
+            ".ignore",
+            "a.rs",
+        ] {
+            let path = sub.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        run(repo.path(), &["init", "-q"]);
+        run(repo.path(), &["add", "-A"]);
+        run(repo.path(), &["commit", "-q", "-m", "one"]);
+
+        let (_dir, project) = project_at(&sub, "HEAD").unwrap();
+        for absent in [".zshenv", "sub/.aws", ".github"] {
+            assert!(!project.join(absent).exists(), "{absent} was extracted");
+        }
+        for present in [".gitignore", ".ignore", "a.rs"] {
+            assert!(project.join(present).is_file(), "{present} is missing");
+        }
     }
 }
