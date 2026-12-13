@@ -85,7 +85,7 @@ npm run test:ui     # UI suite that drives the Navigator in a real VS Code windo
 npx @vscode/vsce package --skip-license
 ```
 
-- The Jest tests cover the helpers in `src/lib/`: the check summary, code extensions, the Navigator shell and semantic tokens.
+- The Jest tests cover the helpers in `src/lib/`: the check summary, code extensions, the document selector, the init scaffold, the Navigator shell and relay, and semantic tokens; and the TextMate grammar contributions.
 - `test:e2e` and `test:ui` open `extensions/test-fixtures` against a real `lid-lsp`. They use `LID_LSP_PATH`, or `target/debug/lid-lsp` when it is unset, so run `cargo build -p lid-lsp -p lid-cli` first. Both download a VS Code build on first run; `test:ui` keeps it, with that VS Code's user data, in `$TMPDIR/lid-extest-<hash of the checkout>` (`EXTEST_STORAGE` overrides it), so runs from two checkouts do not share settings. On Linux without a display, run them under `xvfb-run -a`.
 - A local `vsce package` has no bundled `lid-lsp`: the release workflow copies the platform binary into `server/` before packaging. A locally built VSIX uses `lid.serverPath`, or `lid-lsp` on `PATH`.
 
