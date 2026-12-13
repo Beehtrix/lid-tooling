@@ -168,10 +168,11 @@ class RenameTest {
         highlights(rel).filter { it.severity == "ERROR" && (it.text.contains(id) || it.description.contains(id)) }
 
     /**
-     * Wait until the server has reloaded after the rename: src/Auth.java has
-     * its unknown-citation error on AUTH-998 again and, if it cites [newId],
-     * none on that. Until the reload, the renamed citation there is diagnosed
-     * as unknown.
+     * Wait for src/Auth.java's diagnostics: its unknown-citation error on
+     * AUTH-998 and, if it cites [newId], none on that. That shows the server
+     * reloaded only when src/Auth.java cites [newId]. After a definition
+     * rename it does not, and only the holds below guard against a stale
+     * index.
      */
     private fun awaitNoStaleErrors(newId: String, alsoClean: List<String>) {
         // Without the rename there is nothing stale to clear, so this would pass vacuously.
@@ -186,9 +187,9 @@ class RenameTest {
         // so the first clean sample can come before any new publish: hold it,
         // so a stale publish that follows is seen.
         if (authCitesNewId) holds("no error on $newId in src/Auth.java") { errors("src/Auth.java", newId).isEmpty() }
-        // These files were opened after the reload, so the server's first
-        // diagnostics for them already come from the reloaded repo. Hold the
-        // condition for a few seconds so a late publish would still be seen.
+        // Nothing above proves a reload for a definition rename, so hold each
+        // file's condition for a few seconds: a stale publish inside that
+        // window is seen.
         for (rel in alsoClean) {
             open(rel)
             holds("no LID error in $rel") { errors(rel, "AUTH-").isEmpty() }
