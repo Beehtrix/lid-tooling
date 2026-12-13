@@ -1110,6 +1110,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn char_literal_len_skips_plain_and_escaped_chars_but_not_lifetimes() {
+        assert_eq!(char_literal_len("'\"' x"), Some(3));
+        assert_eq!(char_literal_len("'\\'' x"), Some(4));
+        assert_eq!(char_literal_len("'\\u{41}' x"), Some(8));
+        assert_eq!(char_literal_len("'a>"), None);
+        assert_eq!(char_literal_len("''"), None);
+    }
+
+    #[test]
     fn a_references_table_gives_ears_and_lld_rows() {
         let doc = "# a\n\n## References\n\n\
             | LLD | `docs/llds/a.md` |\n\
