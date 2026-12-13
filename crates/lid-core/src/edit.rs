@@ -322,8 +322,9 @@ pub fn add_spec(
 /// # Errors
 /// As [`add_spec`], plus [`EditError::SegmentNotFound`] for a segment not in
 /// the index, [`EditError::OwnedByOtherFile`] for an ID whose longest
-/// matching prefix belongs to another specs file, and
-/// [`EditError::SectionNotFound`] for an unknown `section`.
+/// matching prefix belongs to another specs file,
+/// [`EditError::SectionNotFound`] for an unknown `section`, and
+/// [`EditError::NeedsSchema2`] when a schema-1 segment has no spec file.
 pub fn add_spec_in(
     repo: &LidRepo,
     segment: &SegmentId,
@@ -371,6 +372,8 @@ pub fn add_spec_in(
             })
             .flatten();
         (repo.root.join(&sf.path), expected)
+    } else if repo.layout() == crate::repo::Layout::Flat {
+        return Err(EditError::NeedsSchema2("creating a spec file"));
     } else {
         (new_spec_path(repo, segment), None)
     };

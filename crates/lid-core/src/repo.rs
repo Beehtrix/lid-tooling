@@ -9,10 +9,10 @@
 //! under `docs/arrows/`, and every `@spec` citation in source files
 //! reachable from the root.
 //!
-//! Requires `schema_version: 2` in `docs/arrows/index.yaml` — the layout
-//! introduced in LID v1.2.0. Projects on earlier schema versions must
-//! migrate before use; `discover` returns `LidError::UnsupportedSchemaVersion`
-//! so callers never receive a partially-loaded repo from an unknown layout.
+//! Supports `schema_version` 1 (flat `docs/specs/` and `docs/llds/`, see
+//! [`Layout::Flat`]) and 2 (the `docs/intent/` tree). Any other version makes
+//! `discover` return `LidError::UnsupportedSchemaVersion`, so callers never
+//! receive a partially-loaded repo from an unknown layout.
 //!
 //! All stored paths are absolute (after canonicalising the discovered
 //! root). Presenting them as repo-relative is a concern of the CLI / LSP
@@ -219,9 +219,6 @@ fn find_root(start: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Recursively walk `dir`, loading every `*.md` file whose name ends with
-/// `suffix` (pass `".md"` to match all markdown files). Skips README.md and
-/// `_`-prefixed files. Results are sorted by path for deterministic ordering.
 /// A schema-1 project's files of one kind: every Markdown file under `dir`,
 /// and every existing Markdown file inside the project that an arrow doc
 /// lists in `refs`, sorted and without duplicates.
@@ -259,6 +256,9 @@ where
     paths.iter().map(|p| load(p)).collect()
 }
 
+/// Recursively walk `dir`, loading every `*.md` file whose name ends with
+/// `suffix` (pass `".md"` to match all markdown files). Skips README.md and
+/// `_`-prefixed files. Results are sorted by path for deterministic ordering.
 fn load_md_tree<T, F>(root: &Path, dir: &Path, suffix: &str, load: F) -> Result<Vec<T>>
 where
     F: Fn(&Path) -> Result<T>,
@@ -468,25 +468,85 @@ impl LidRepo {
     /// The spec file of segment `segment`: the one named
     /// `<segment>-specs.md`, as the Intent Navigator does. Matching by file
     /// name rather than ID prefix keeps `auth` from counting `authz` specs.
+    /// In a schema-1 project a file the segment's arrow doc lists under
+    /// `### EARS`, or `docs/specs/<segment>.md`, comes first.
     #[must_use]
     pub fn segment_spec_file(&self, segment: &str) -> Option<&SpecFile> {
         let name = format!("{segment}-specs.md");
+        let flat = self.flat_segment_paths(segment, "specs");
         self.specs
             .iter()
-            .find(|f| f.path.file_name().and_then(|n| n.to_str()) == Some(name.as_str()))
+            .find(|f| flat.contains(&self.root.join(&f.path)))
+            .or_else(|| {
+                self.specs
+                    .iter()
+                    .find(|f| f.path.file_name().and_then(|n| n.to_str()) == Some(name.as_str()))
+            })
     }
 
     /// The design docs of segment `segment`: every LLD named
     /// `<segment>-design.md`, wherever it sits under `docs/intent/`. Matching
     /// by file name, as `segment_spec_file` does, keeps `auth` from matching
-    /// `authz-design.md`. Empty when there is none.
+    /// `authz-design.md`. In a schema-1 project, the LLDs the segment's arrow
+    /// doc lists under `### LLD`, or `docs/llds/<segment>.md`, when there are
+    /// any. Empty when there is none.
     #[must_use]
     pub fn segment_design_docs(&self, segment: &str) -> Vec<&LldDoc> {
+        let flat = self.flat_segment_paths(segment, "llds");
+        let listed: Vec<&LldDoc> = self
+            .llds
+            .iter()
+            .filter(|d| flat.contains(&self.root.join(&d.path)))
+            .collect();
+        if !listed.is_empty() {
+            return listed;
+        }
         let name = format!("{segment}-design.md");
         self.llds
             .iter()
             .filter(|d| d.path.file_name().and_then(|n| n.to_str()) == Some(name.as_str()))
             .collect()
+    }
+
+    /// In a schema-1 project, where segment `segment`'s files of one kind
+    /// (`"specs"` or `"llds"`) may be: what its arrow doc lists under
+    /// `### EARS` or `### LLD`, then `docs/<kind>/<segment>.md`. Absolute.
+    /// Empty in a schema-2 project.
+    fn flat_segment_paths(&self, segment: &str, kind: &str) -> Vec<PathBuf> {
+        if self.layout() != Layout::Flat {
+            return Vec::new();
+        }
+        let arrows = self.root.join("docs").join("arrows");
+        let doc = self
+            .index
+            .arrows
+            .iter()
+            .find(|(id, _)| id.as_ref() == segment)
+            .and_then(|(_, seg)| {
+                let doc_path = arrows.join(&seg.detail);
+                self.arrow_docs
+                    .iter()
+                    .find(|d| self.root.join(&d.path) == doc_path)
+            });
+        let refs = doc.map_or(&[][..], |d| {
+            if kind == "llds" {
+                &d.references.lld[..]
+            } else {
+                &d.references.ears[..]
+            }
+        });
+        let mut paths: Vec<PathBuf> = refs
+            .iter()
+            .filter_map(|raw| parse::markdown::arrow_ref_path(raw))
+            .map(|rel| self.root.join(rel))
+            .collect();
+        paths.push(
+            self.root
+                .join("docs")
+                .join(kind)
+                .join(format!("{segment}.md")),
+        );
+        paths
     }
 
     /// The spec files whose effective prefix `P` owns `id`, i.e. `id`

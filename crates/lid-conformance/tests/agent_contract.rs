@@ -1856,3 +1856,98 @@ fn scaffolding_tools_refuse_a_schema_1_project() {
     assert!(r.text.contains("schema_version 2"), "{}", r.text);
     assert!(!dir.path().join("docs/intent").exists());
 }
+
+/// A schema-1 project whose `billing` spec file and LLD have bare names, as
+/// LID 1.0 named them, and whose `pay` segment has neither.
+fn schema_1_bare_names(root: &Path) {
+    schema_1_project(root);
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n  billing:\n    status: MAPPED\n    detail: billing.md\n  pay:\n    status: MAPPED\n    detail: pay.md\nunmapped:\n  docs:\n    llds: [notes.md]\n",
+    );
+    write(
+        root,
+        "docs/arrows/billing.md",
+        "# billing\n\n## References\n\n### LLD\n- docs/llds/billing.md\n\n### EARS\n- docs/specs/billing.md\n",
+    );
+    write(root, "docs/arrows/pay.md", "# pay\n\n## References\n");
+    write(
+        root,
+        "docs/llds/billing.md",
+        "# Billing design\n\n## Decisions & Alternatives\n\n| Decision | Chosen | Alternatives | Rationale |\n| --- | --- | --- | --- |\n| Ledger | append-only | mutable | audit |\n",
+    );
+    write(
+        root,
+        "docs/specs/billing.md",
+        "# billing\n\n- [ ] **BILL-001**: The system shall invoice.\n",
+    );
+}
+
+// @spec MCP-070
+#[test]
+fn add_spec_targets_the_flat_spec_file_of_a_schema_1_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    schema_1_bare_names(root);
+    let mut m = Mcp::start();
+
+    let r = m.call(
+        "lid_add_spec",
+        &serde_json::json!({"project_root": root, "segment_id": "billing",
+            "spec_id": "BILL-002", "text": "The system shall refund."}),
+    );
+    assert!(!r.failed(), "{}", r.text);
+    assert!(
+        std::fs::read_to_string(root.join("docs/specs/billing.md"))
+            .unwrap()
+            .contains("**BILL-002**"),
+    );
+    let listed = m.call(
+        "lid_list_specs",
+        &serde_json::json!({"project_root": root, "segment_id": "billing"}),
+    );
+    assert!(listed.text.contains("BILL-002"), "{}", listed.text);
+
+    let r = m.call(
+        "lid_add_spec",
+        &serde_json::json!({"project_root": root, "segment_id": "pay",
+            "spec_id": "PAY-001", "text": "The system shall pay."}),
+    );
+    assert!(r.failed(), "{}", r.text);
+    assert!(r.text.contains("schema_version 2"), "{}", r.text);
+    assert!(!root.join("docs/intent").exists());
+}
+
+// @spec MCP-070
+#[test]
+fn append_to_design_doc_appends_to_a_schema_1_lld() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    schema_1_bare_names(root);
+    let mut m = Mcp::start();
+
+    for seg in ["auth", "billing"] {
+        let r = m.call(
+            "lid_append_to_design_doc",
+            &serde_json::json!({"project_root": root, "segment_id": seg,
+                "content": "## Appended section"}),
+        );
+        assert!(!r.failed(), "{seg}: {}", r.text);
+        assert!(
+            std::fs::read_to_string(root.join(format!("docs/llds/{seg}.md")))
+                .unwrap()
+                .contains("## Appended section"),
+            "{seg}"
+        );
+    }
+
+    let r = m.call(
+        "lid_append_to_design_doc",
+        &serde_json::json!({"project_root": root, "segment_id": "pay",
+            "content": "## Appended section"}),
+    );
+    assert!(r.failed(), "{}", r.text);
+    assert!(r.text.contains("schema_version 2"), "{}", r.text);
+    assert!(!root.join("docs/intent").exists());
+}
