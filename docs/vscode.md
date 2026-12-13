@@ -57,7 +57,7 @@ The Navigator gets its graph from `lid-lsp` and sends every edit to it, so it ne
 
 ### Initialize Project
 
-**LID: Initialize Project** asks for a workspace folder (when there are several) and a first segment name, default `core`. The name must match `^[a-z][a-z0-9-]*$`: lowercase letters, digits and hyphens, starting with a letter. It then writes:
+**LID: Initialize Project** asks for a workspace folder (when there are several) and a first segment name, default `core`. The name must match `^[a-z]([a-z0-9-]*[a-z0-9])?$`: lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen. It then writes:
 
 - `docs/arrows/index.yaml`, with the segment at status `UNMAPPED`;
 - `docs/arrows/<segment>/overview.md`, whose `## References` point at the intent files;
