@@ -149,8 +149,8 @@ Patch releases are tooling fixes with no schema change. All crates, the VS Code 
 4. Tag the merge commit and push the tag:
 
     ```sh
-    git tag v0.4.1
-    git push origin v0.4.1
+    git tag v0.5.0
+    git push origin v0.5.0
     ```
 
 The tag drives everything else. The workflow also stamps the tag's version into `Cargo.toml`, `package.json` and `build.gradle.kts` before building, so the artifacts carry the tag's version even if a bump was missed; the committed files should still match. The Orca manifest is not stamped: the plugin is installed from the repository, not from a release artifact, so its committed version is the one Orca shows.
