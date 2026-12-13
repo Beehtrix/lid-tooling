@@ -3,8 +3,9 @@
 //!
 //! A finding is matched by its check, its root-relative path and its spec
 //! ID, so findings that only move within a file, or whose message a later
-//! release rewords, still match. A finding with no spec ID is matched by its
-//! message too, with line numbers removed. Each entry carries a count: two identical
+//! release rewords, still match. A finding with no spec ID, or from
+//! `ears-lint` (which can report several problems with one spec), is matched
+//! by its message too, with line numbers removed. Each entry carries a count: two identical
 //! findings in one file need two entries' worth of count to be baselined.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,9 +95,10 @@ fn key(f: &Finding, root: &Path) -> Key {
 }
 
 /// The part of a key two findings must share to match: the message counts
-/// only when there is no spec ID to tell findings apart.
+/// only when the spec ID cannot tell findings apart, because there is none
+/// or because the check reports several things about one spec.
 fn match_key((check, path, spec, message): Key) -> Key {
-    let message = if spec.is_some() {
+    let message = if spec.is_some() && check != CheckId::EarsLint.as_str() {
         String::new()
     } else {
         message
@@ -340,6 +342,34 @@ mod tests {
         let baseline = Baseline::from_findings(&[no_spec.clone()], root());
         no_spec.message = "new wording".into();
         assert_eq!(baseline.split(vec![no_spec], root(), &ran()).new.len(), 1);
+    }
+
+    #[test]
+    fn a_different_ears_lint_finding_about_the_same_spec_is_new() {
+        let lint = |message: &str| {
+            let mut f = finding("specs/a.md", 3, message);
+            f.check = CheckId::EarsLint;
+            f
+        };
+        let baseline = Baseline::from_findings(
+            &[lint(
+                "spec `AUTH-009` uses the imprecise term `fast`; say what it means measurably",
+            )],
+            root(),
+        );
+
+        let split = baseline.split(
+            vec![lint(
+                "spec `AUTH-009` uses the imprecise term `quickly`; say what it means measurably",
+            )],
+            root(),
+            &BTreeSet::from([CheckId::EarsLint]),
+        );
+
+        assert_eq!(
+            (split.new.len(), split.baselined, split.resolved),
+            (1, 0, 1)
+        );
     }
 
     #[test]

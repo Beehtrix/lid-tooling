@@ -164,7 +164,7 @@ lidc check --write-baseline lid-baseline.json   # record today's findings; commi
 lidc check --baseline lid-baseline.json         # report and fail only on findings it does not record
 ```
 
-A finding is matched by its check, its file (relative to the project root) and its spec ID, so a finding that only moves within its file, or whose message a later release rewords, stays baselined. A finding with no spec ID is matched by its message too, with line numbers removed; the file records every message for people to read. Each entry has a count, so a second copy of a recorded finding is new. When the report says recorded findings no longer occur, run `--write-baseline` again to shrink the file. Any file name works; a name that does not start with `.` can also be passed to `lid_check` (whose file tools refuse hidden files).
+A finding is matched by its check, its file (relative to the project root) and its spec ID, so a finding that only moves within its file, or whose message a later release rewords, stays baselined. A finding with no spec ID, or from `ears-lint` (which can report several problems with one spec), is matched by its message too, with line numbers removed, so rewording it makes it new; the file records every message for people to read. Each entry has a count, so a second copy of a recorded finding is new. When the report says recorded findings no longer occur, run `--write-baseline` again to shrink the file. Any file name works; a name that does not start with `.` can also be passed to `lid_check` (whose file tools refuse hidden files).
 
 The file is JSON, version 1:
 
