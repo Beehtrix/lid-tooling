@@ -208,19 +208,36 @@ fn unreadable_baseline(repo: &LidRepo, error: &lid_core::settings::ApplyBaseline
 }
 
 /// The 1-based line of `baseline:` in the top-level `settings:` block of
-/// `index.yaml`'s `text`.
+/// `index.yaml`'s `text`, else the `settings:` line itself (a flow mapping
+/// such as `settings: {baseline: x}` has no line of its own for the key).
 fn baseline_line(text: &str) -> Option<usize> {
     let mut in_settings = false;
+    let mut settings_line = None;
     for (i, line) in text.lines().enumerate() {
         if !line.starts_with([' ', '\t', '#']) && !line.trim().is_empty() {
-            in_settings = line.trim_end() == "settings:";
+            in_settings = yaml_key(line) == Some("settings");
+            if in_settings && settings_line.is_none() {
+                settings_line = Some(i + 1);
+            }
             continue;
         }
-        if in_settings && line.trim_start().starts_with("baseline:") {
+        if in_settings && yaml_key(line) == Some("baseline") {
             return Some(i + 1);
         }
     }
-    None
+    settings_line
+}
+
+/// The mapping key `line` opens, unquoted.
+fn yaml_key(line: &str) -> Option<&str> {
+    let (key, _) = line.trim().split_once(':')?;
+    let key = key.trim_end();
+    Some(
+        ['"', '\'']
+            .iter()
+            .find_map(|q| key.strip_prefix(*q)?.strip_suffix(*q))
+            .unwrap_or(key),
+    )
 }
 
 /// The file behind `uri`, resolved the way `lid-core` resolves the repo
@@ -1688,6 +1705,39 @@ mod tests {
 
     fn url(path: &str) -> Url {
         Url::parse(&format!("file://{path}")).unwrap()
+    }
+
+    #[test]
+    fn baseline_line_finds_the_key_under_a_commented_or_quoted_settings() {
+        assert_eq!(
+            baseline_line("a: 1\nsettings:\n  baseline: x.json\n"),
+            Some(3)
+        );
+        assert_eq!(
+            baseline_line("a: 1\nsettings:  # project\n  baseline: x.json\n"),
+            Some(3),
+            "trailing comment"
+        );
+        assert_eq!(
+            baseline_line("a: 1\n\"settings\":\n  \"baseline\": x.json\n"),
+            Some(3),
+            "quoted"
+        );
+        assert_eq!(
+            baseline_line("a: 1\n'settings':\n  'baseline': x.json\n"),
+            Some(3),
+            "single-quoted"
+        );
+        assert_eq!(
+            baseline_line("a: 1\nsettings: {baseline: x.json}\n"),
+            Some(2),
+            "flow style falls back to the settings line"
+        );
+        assert_eq!(
+            baseline_line("a: 1\nother:\n  baseline: x.json\n"),
+            None,
+            "baseline under another block"
+        );
     }
 
     #[test]
