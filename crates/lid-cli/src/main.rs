@@ -371,17 +371,26 @@ fn validate_init_ids(seg: &str, spec_prefix: &str) -> Result<()> {
 }
 
 fn print_init_summary(dir: &Path, rows: &[InitRow], agents_created: bool) {
+    // Rows without a description do not need to line up, so a long
+    // specs/design path does not push every description to the right.
+    let width = rows
+        .iter()
+        .filter(|r| !r.note.is_empty())
+        .map(|r| r.path.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(36);
     println!("Initialized LID project at {}", dir.display());
     println!();
     println!("Created:");
     for row in rows.iter().filter(|r| r.created) {
-        println!("{}", row.line());
+        println!("{}", row.line(width));
     }
     if rows.iter().any(|r| !r.created) {
         println!();
         println!("Kept (already existed):");
         for row in rows.iter().filter(|r| !r.created) {
-            println!("{}", row.line());
+            println!("{}", row.line(width));
         }
     }
     println!();
@@ -410,8 +419,8 @@ impl InitRow {
         }
     }
 
-    fn line(&self) -> String {
-        format!("  {:<36} {}", self.path, self.note)
+    fn line(&self, width: usize) -> String {
+        format!("  {:<width$} {}", self.path, self.note)
             .trim_end()
             .to_owned()
     }

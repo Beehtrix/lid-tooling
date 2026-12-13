@@ -236,6 +236,50 @@ fn init_reports_an_existing_arrow_doc_as_kept() {
 }
 
 #[test]
+fn init_reports_an_existing_claude_md_as_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("CLAUDE.md"), "mine\n").unwrap();
+
+    let stdout = init_stdout(dir.path());
+    let (created, kept) = sections(&stdout);
+
+    let kept_row = kept
+        .lines()
+        .find(|l| l.trim_start().starts_with("CLAUDE.md"))
+        .expect("CLAUDE.md row in the kept section");
+    assert!(!kept_row.contains("symlink"), "{stdout}");
+    assert!(!kept_row.contains("imports"), "{stdout}");
+    assert!(
+        !created
+            .lines()
+            .any(|l| l.trim_start().starts_with("CLAUDE.md")),
+        "{stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
+fn init_reports_an_existing_design_doc_as_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let intent = dir.path().join("docs/intent/core");
+    fs::create_dir_all(&intent).unwrap();
+    fs::write(intent.join("core-design.md"), "mine\n").unwrap();
+
+    let stdout = init_stdout(dir.path());
+    let (created, kept) = sections(&stdout);
+
+    assert!(kept.contains("docs/intent/core/core-design.md"), "{stdout}");
+    assert!(!created.contains("core-design.md"), "{stdout}");
+    assert!(
+        created.contains("docs/intent/core/core-specs.md"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn fresh_init_lists_all_six_files_as_created() {
     let dir = tempfile::tempdir().unwrap();
 
@@ -282,6 +326,32 @@ fn init_output_aligns_every_description_in_one_column() {
 
     assert_eq!(index_col, 39, "{stdout}");
     assert_eq!(arrow_col, 39, "{stdout}");
+}
+
+#[test]
+fn init_aligns_descriptions_for_a_long_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .args([
+            "--root",
+            dir.path().to_str().unwrap(),
+            "init",
+            "--segment",
+            "payment-gateway",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let col = |needle: &str| {
+        stdout
+            .lines()
+            .find_map(|l| l.find(needle))
+            .expect("description column in the init output")
+    };
+
+    assert_eq!(col("schema v2"), col("stub arrow document"), "{stdout}");
 }
 
 // @spec CLI-018
