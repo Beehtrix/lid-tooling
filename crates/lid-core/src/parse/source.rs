@@ -576,13 +576,12 @@ fn citation_lists_carried(
     if lists.is_empty() {
         return lists;
     }
-    let segments: Vec<std::ops::Range<usize>> = [
-        (parts.lead > 0).then_some(0..parts.lead),
-        parts.tail.map(|t| t..line.len()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let segments: Vec<std::ops::Range<usize>> = (parts.lead > 0)
+        .then_some(0..parts.lead)
+        .into_iter()
+        .chain(parts.blocks)
+        .chain(parts.tail.map(|t| t..line.len()))
+        .collect();
     let spans: Vec<std::ops::Range<usize>> = segments
         .iter()
         .flat_map(|seg| {
@@ -962,16 +961,24 @@ enum Carry {
 }
 
 /// The comment on a line: bytes `..lead`, the rest of a block comment
-/// carried in from earlier lines, and everything from `tail` on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// carried in from earlier lines, the `/* */` comments in `blocks` that
+/// close on the line, and everything from `tail` on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct CommentParts {
     lead: usize,
+    blocks: Vec<std::ops::Range<usize>>,
     tail: Option<usize>,
 }
 
 impl CommentParts {
-    fn tail(tail: Option<usize>) -> Self {
-        Self { lead: 0, tail }
+    fn scan(bytes: &[u8], from: usize, syntax: &CommentSyntax, carry: &mut Carry) -> Self {
+        let mut blocks = Vec::new();
+        let tail = scan_code(bytes, from, syntax, carry, &mut blocks);
+        Self {
+            lead: 0,
+            blocks,
+            tail,
+        }
     }
 }
 
@@ -980,7 +987,8 @@ impl CommentParts {
 /// of the line swallows the rest of it.
 #[cfg(test)]
 fn comment_start(line: &str, syntax: &CommentSyntax) -> Option<usize> {
-    comment_start_carried(line, syntax, &mut line_local_carry(line, Some(syntax))).tail
+    let parts = comment_start_carried(line, syntax, &mut line_local_carry(line, Some(syntax)));
+    parts.blocks.first().map(|b| b.start).or(parts.tail)
 }
 
 /// The comment parts of a line that starts in state `carry`, leaving in
@@ -991,12 +999,15 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
         Carry::Code => Some(0),
         Carry::Block => {
             let Some(k) = find(bytes, 0, b"*/") else {
-                return CommentParts::tail(Some(0));
+                return CommentParts {
+                    tail: Some(0),
+                    ..CommentParts::default()
+                };
             };
             *carry = Carry::Code;
             return CommentParts {
                 lead: k + 2,
-                tail: scan_code(bytes, k + 2, syntax, carry),
+                ..CommentParts::scan(bytes, k + 2, syntax, carry)
             };
         }
         Carry::Template(mut nest) => {
@@ -1008,7 +1019,7 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
         Carry::Docstring(q) => match find(bytes, 0, &[q, q, q]) {
             Some(k) => Some(k + 3),
             // A docstring line is read on its own, as it always was.
-            None => return CommentParts::tail(scan_code(bytes, 0, syntax, &mut Carry::Code)),
+            None => return CommentParts::scan(bytes, 0, syntax, &mut Carry::Code),
         },
         Carry::Triple(q) => find(bytes, 0, &[q, q, q]).map(|k| k + 3),
         Carry::Raw(close) => raw_string_close(bytes, 0, close),
@@ -1017,20 +1028,19 @@ fn comment_start_carried(line: &str, syntax: &CommentSyntax, carry: &mut Carry) 
         return CommentParts::default();
     };
     *carry = Carry::Code;
-    CommentParts::tail(scan_code(bytes, from, syntax, carry))
+    CommentParts::scan(bytes, from, syntax, carry)
 }
 
-/// The first comment opener in `bytes[from..]`, outside strings, setting
-/// `carry` to what is still open at the end of the line.
+/// The comment opener in `bytes[from..]`, outside strings, that runs to
+/// the end of the line, pushing each `/* */` that closes before it onto
+/// `blocks` and setting `carry` to what is still open at the end.
 fn scan_code(
     bytes: &[u8],
     from: usize,
     syntax: &CommentSyntax,
     carry: &mut Carry,
+    blocks: &mut Vec<std::ops::Range<usize>>,
 ) -> Option<usize> {
-    // After a `/* */` that closes on the line, the rest is still scanned:
-    // only for the state the line ends in.
-    let mut first = None;
     let mut i = from;
     while i < bytes.len() {
         let b = bytes[i];
@@ -1045,21 +1055,21 @@ fn scan_code(
             .iter()
             .any(|o| rest.starts_with(o.as_bytes()))
         {
-            return first.or(Some(i));
+            return Some(i);
         }
         if syntax.block_comments && rest.starts_with(b"/*") {
             let Some(k) = find(bytes, i + 2, b"*/") else {
                 *carry = Carry::Block;
-                return first.or(Some(i));
+                return Some(i);
             };
-            first.get_or_insert(i);
+            blocks.push(i..k + 2);
             i = k + 2;
             continue;
         }
         if let Some((body, close)) = raw_string_open(bytes, i, syntax.raw_strings) {
             let Some(end) = raw_string_close(bytes, body, close) else {
                 *carry = Carry::Raw(close);
-                return first;
+                return None;
             };
             i = end;
             continue;
@@ -1083,7 +1093,7 @@ fn scan_code(
                     } else {
                         Carry::Triple(b)
                     };
-                    return first;
+                    return None;
                 };
                 i = k + 3;
                 continue;
@@ -1118,7 +1128,7 @@ fn scan_code(
             let mut nest = TemplateNest::default();
             let Some(end) = template_scan(bytes, i + 1, &mut nest) else {
                 *carry = Carry::Template(nest);
-                return first;
+                return None;
             };
             i = end;
             continue;
@@ -1127,11 +1137,11 @@ fn scan_code(
             if syntax.multi_line.contains(&b) {
                 *carry = Carry::Quote(b);
             }
-            return first;
+            return None;
         };
         i = end;
     }
-    first
+    None
 }
 
 /// Whether a triple quote after `before` opens a Python docstring: it starts
@@ -3060,6 +3070,22 @@ mod multi_line_tests {
         assert_eq!(
             cited("a.ts", "/*\n @spec A-001 */ f(); // @spec A-002\n"),
             [(1, "A-001".to_owned()), (1, "A-002".to_owned())]
+        );
+    }
+
+    #[test]
+    fn code_after_a_block_comment_closed_on_its_line_is_code() {
+        assert_eq!(
+            cited("a.ts", "/* note */ const s = \"// @spec A-001\";\n"),
+            []
+        );
+        assert_eq!(cited("a.rs", "/* x */ let s = \"@spec A-001\";\n"), []);
+        assert_eq!(
+            cited(
+                "a.ts",
+                "/* @spec A-001 */ f(\"@spec A-002\"); // @spec A-003\n"
+            ),
+            [(0, "A-001".to_owned()), (0, "A-003".to_owned())]
         );
     }
 
