@@ -125,7 +125,8 @@ struct CheckArgs {
     ///
     /// Example: `--only schema,reference-coherence`. The set of valid
     /// names matches `CheckId::as_str()` in `lid-core`. Without it the
-    /// project's `settings.checks` run, or every check.
+    /// project's `settings.checks` run, or every check that is not opt-in,
+    /// plus any listed in `settings.enable`.
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
 

@@ -599,6 +599,36 @@ mod tests {
     }
 
     #[test]
+    fn enable_only_settings_survive_an_index_round_trip() {
+        let raw: Settings = serde_yaml_ng::from_str("enable: [ears-lint]\n").unwrap();
+        assert!(!raw.is_empty(), "enable-only settings reported empty");
+        let idx: crate::model::ArrowIndex =
+            serde_yaml_ng::from_str("schema_version: 2\nsettings:\n  enable: [ears-lint]\n")
+                .unwrap();
+        assert_eq!(idx.settings, raw);
+        let yaml = serde_yaml_ng::to_string(&idx).unwrap();
+        let back: crate::model::ArrowIndex = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back.settings, idx.settings, "{yaml}");
+    }
+
+    #[test]
+    fn enable_adds_to_a_restrictive_checks_list_and_reports_unknown_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = opt_in_project(
+            dir.path(),
+            "settings:\n  checks: [coverage]\n  enable: [ears-lint, bogus]\n",
+        );
+        let got = checks_of(&run_checks(&repo, None));
+        assert!(got.contains(&CheckId::EarsLint), "{got:?}");
+        let keys: Vec<String> = resolve(&repo.index.settings)
+            .1
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(keys, ["settings.enable"]);
+    }
+
+    #[test]
     fn ears_lint_settings_parse_and_round_trip() {
         let raw: Settings = serde_yaml_ng::from_str(
             "checks: [ears-lint]\nears_lint:\n  imprecise_terms: [fast, user-friendly]\n",
