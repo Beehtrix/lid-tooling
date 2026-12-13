@@ -53,3 +53,28 @@ describe('@spec citation injection', () => {
         expect(Object.keys(load(source as Grammar).repository)).toContain('at-spec-citation');
     });
 });
+
+describe('@spec line-comment rule match', () => {
+    // The rule's pattern uses only syntax JavaScript and Oniguruma read the same way.
+    const rule = (() => {
+        const [g] = lineCommentGrammars();
+        const r = Object.values(load(g).repository).find((x) => x.match?.startsWith('(//+)'));
+        return new RegExp(r?.match ?? '$^');
+    })();
+
+    test('claims a // comment trailing code', () => {
+        const m = rule.exec('pub fn logout() {} // @spec AUTH-003');
+        expect(m?.index).toBe('pub fn logout() {} '.length);
+        expect(m?.[4]).toBe('AUTH-003');
+    });
+
+    test('claims /// and //! doc comments, with every cited ID', () => {
+        expect(rule.exec('/// @spec AUTH-001, AUTH-002')?.[4]).toBe('AUTH-001, AUTH-002');
+        expect(rule.exec('//! see @spec BILLING-001 here')?.[4]).toBe('BILLING-001');
+    });
+
+    test('leaves a // comment without a citation to the host grammar', () => {
+        expect(rule.exec('// no citation here')).toBeNull();
+        expect(rule.exec('// @spec lowercase-id')).toBeNull();
+    });
+});
