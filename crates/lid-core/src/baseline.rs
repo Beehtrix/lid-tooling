@@ -75,11 +75,28 @@ pub(crate) fn root_relative(path: &Path, root: &Path) -> String {
 }
 
 /// `message` without the `root/` (or `root\`) prefix of the paths it names.
+/// Only a root that starts a path is stripped, not one inside a longer path
+/// such as `/backup/repo/x` for root `/repo`.
 pub(crate) fn strip_root(message: &str, root: &Path) -> String {
     let root = root.to_string_lossy();
-    message
-        .replace(&format!("{root}/"), "")
-        .replace(&format!("{root}\\"), "")
+    let starts_path = |at: usize| {
+        message[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || "/\\._-~".contains(c)))
+    };
+    let mut out = String::with_capacity(message.len());
+    let mut rest = 0;
+    for (at, _) in message.match_indices(root.as_ref()) {
+        let end = at + root.len();
+        if at < rest || !starts_path(at) || !message[end..].starts_with(['/', '\\']) {
+            continue;
+        }
+        out.push_str(&message[rest..at]);
+        rest = end + 1;
+    }
+    out.push_str(&message[rest..]);
+    out
 }
 
 fn key(f: &Finding, root: &Path) -> Key {
@@ -313,6 +330,23 @@ mod tests {
                 Path::new(r"C:\proj")
             ),
             r"see docs\a.md and b.md"
+        );
+    }
+
+    #[test]
+    fn strip_root_only_removes_the_root_at_a_path_start() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            strip_root("see /backup/repo/x.md", root),
+            "see /backup/repo/x.md"
+        );
+        assert_eq!(
+            strip_root("/repo/a.md, `/repo/b.md` and (/repo/c.md)", root),
+            "a.md, `b.md` and (c.md)"
+        );
+        assert_eq!(
+            strip_root("see /repository/x.md", root),
+            "see /repository/x.md"
         );
     }
 

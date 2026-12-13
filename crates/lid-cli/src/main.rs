@@ -564,17 +564,19 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         let opts = RenderOptions::from_stdout();
         let rendered = markdown::render(&repo, &findings, opts);
         print!("{rendered}");
-        if let Some(b) = &summary {
+        // The resolved path, not `shown`: --write-baseline reads its path
+        // from the working directory, which need not be the project root.
+        if let (Some(b), Some((path, _))) = (&summary, &baseline_path) {
             println!(
                 "baseline {}: {} findings baselined, {} recorded findings no longer occur",
-                b.path.display(),
+                path.display(),
                 b.baselined,
                 b.resolved
             );
             if b.resolved > 0 {
                 println!(
                     "run `lidc check --write-baseline {}` to shrink it",
-                    b.path.display()
+                    path.display()
                 );
             }
         }

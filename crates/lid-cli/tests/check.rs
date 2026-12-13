@@ -1967,3 +1967,58 @@ fn no_baseline_ignores_the_settings_baseline() {
         "--no-baseline still applied settings.baseline: {v}"
     );
 }
+
+/// A project whose settings.baseline records an orphan that has since been
+/// fixed, so the baseline can shrink.
+fn repo_with_a_shrinkable_settings_baseline(root: &Path) {
+    make_minimal_repo(root, "settings:\n  baseline: lid-baseline.json\n");
+    fs::write(root.join("src.ts"), "// @spec AUTH-404\n").unwrap();
+    let baseline = root.join("lid-baseline.json");
+    let (code, v) = check_with(root, &["--write-baseline", baseline.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{v}");
+    fs::remove_file(root.join("src.ts")).unwrap();
+}
+
+#[test]
+fn the_shrink_hint_names_the_settings_baseline_from_any_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    repo_with_a_shrinkable_settings_baseline(root);
+    let elsewhere = tempfile::tempdir().unwrap();
+
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .current_dir(elsewhere.path())
+        .arg("--root")
+        .arg(root)
+        .arg("check")
+        .output()
+        .unwrap();
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hint = text
+        .lines()
+        .find_map(|l| l.strip_prefix("run `lidc check --write-baseline "))
+        .and_then(|rest| rest.strip_suffix("` to shrink it"))
+        .expect("a shrink hint");
+    let named = elsewhere.path().join(hint);
+    assert_eq!(
+        fs::canonicalize(&named).ok(),
+        Some(fs::canonicalize(root.join("lid-baseline.json")).unwrap()),
+        "hint {hint:?} does not name the baseline from {:?}",
+        elsewhere.path()
+    );
+}
+
+#[test]
+fn the_json_report_gives_the_settings_baseline_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    repo_with_a_shrinkable_settings_baseline(root);
+
+    let (code, v) = check_with(root, &[]);
+
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["baseline"]["path"], "lid-baseline.json", "{v}");
+    assert_eq!(v["baseline"]["resolved"], 1, "{v}");
+}

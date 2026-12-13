@@ -279,6 +279,46 @@ fn check_json_has_root_relative_paths_and_stable_ids() {
     assert_ne!(orphan(&other)["id"], id);
 }
 
+// @spec XS-011
+#[test]
+fn copies_of_a_finding_get_the_same_numbered_ids_from_both_front_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    with_findings(dir.path());
+    write(
+        dir.path(),
+        "tests/t.rs",
+        "// @spec TASK-999\n\n\n// @spec TASK-999\n",
+    );
+    let orphans = |v: &Value| {
+        let mut ids: Vec<(i64, String)> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["check"] == "reverse-orphan")
+            .map(|f| {
+                (
+                    f["location"]["line"].as_i64().unwrap(),
+                    f["id"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    let cli_ids = orphans(&cli::check_json(dir.path()));
+    let mcp_ids = orphans(
+        &Mcp::start()
+            .call("lid_check", &json!({"project_root": dir.path()}))
+            .json(),
+    );
+
+    assert_eq!(cli_ids, mcp_ids);
+    let [(1, first), (4, second)] = cli_ids.as_slice() else {
+        panic!("expected orphans at lines 1 and 4: {cli_ids:?}");
+    };
+    assert_eq!(*second, format!("{first}-2"));
+}
+
 // ── MCP: file tools stay inside the project ───────────────────────────
 
 // @spec MCP-030
