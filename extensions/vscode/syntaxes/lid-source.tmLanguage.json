@@ -4,9 +4,6 @@
   "injectionSelector": "L:source -string",
   "patterns": [
     {
-      "include": "#line-comment-citation"
-    },
-    {
       "include": "#at-spec-citation"
     }
   ],
@@ -28,37 +25,6 @@
               "name": "punctuation.separator.lid"
             }
           ]
-        }
-      }
-    },
-    "line-comment-citation": {
-      "comment": "Some grammars (Rust, C#) match a whole // comment as one token, which no injection can enter; claim such lines here when they carry a citation.",
-      "match": "(//+)(.*?)(@spec)\\s+([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\\s*,\\s*[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)*)(.*)$",
-      "captures": {
-        "1": {
-          "name": "comment.line.double-slash.lid punctuation.definition.comment.lid"
-        },
-        "2": {
-          "name": "comment.line.double-slash.lid"
-        },
-        "3": {
-          "name": "comment.line.double-slash.lid keyword.control.lid.spec-annotation"
-        },
-        "4": {
-          "name": "comment.line.double-slash.lid",
-          "patterns": [
-            {
-              "match": "[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+",
-              "name": "entity.name.type.lid.spec-id"
-            },
-            {
-              "match": ",",
-              "name": "punctuation.separator.lid"
-            }
-          ]
-        },
-        "5": {
-          "name": "comment.line.double-slash.lid"
         }
       }
     }

@@ -102,6 +102,14 @@
         ]
       },
       {
+        "scopeName": "lid.line-comment.injection",
+        "path": "./syntaxes/lid-line-comment.tmLanguage.json",
+        "injectTo": [
+          "source.rust",
+          "source.cs"
+        ]
+      },
+      {
         "scopeName": "lid.markdown.injection",
         "path": "./syntaxes/lid-markdown.tmLanguage.json",
         "injectTo": [
