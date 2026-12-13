@@ -262,7 +262,7 @@ enum OpenBlock {
 /// fence must neither drop every spec after it nor unmask the blocks that
 /// follow. A leading YAML frontmatter block is skipped, so a fence or
 /// `<!--` inside a YAML value cannot pair with one in the body.
-fn hidden_lines(content: &str) -> Vec<bool> {
+pub(crate) fn hidden_lines(content: &str) -> Vec<bool> {
     let lines: Vec<&str> = content.lines().collect();
     let mut hidden = vec![false; lines.len()];
     let mut open: Option<OpenBlock> = None;

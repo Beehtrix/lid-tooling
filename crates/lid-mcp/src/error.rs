@@ -55,7 +55,9 @@ impl From<EditError> for McpToolError {
             EditError::DuplicateSpec(s) => Self::DuplicateSpec(s),
             EditError::SegmentNotFound(s) => Self::SegmentNotFound(s),
             EditError::SpecNotFound(s) => Self::SpecNotFound(s),
-            e @ EditError::PrefixMismatch { .. } => Self::InvalidSpecId(e.to_string()),
+            e @ (EditError::PrefixMismatch { .. } | EditError::OwnedByOtherFile { .. }) => {
+                Self::InvalidSpecId(e.to_string())
+            }
             e @ (EditError::InvalidDetail(_)
             | EditError::SectionNotFound(_)
             | EditError::InvalidSpecText(_)

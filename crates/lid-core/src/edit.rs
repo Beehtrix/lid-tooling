@@ -53,8 +53,14 @@ pub enum EditError {
     SpecNotFound(String),
     #[error("no such connection between {segment} and {target}")]
     ConnectionNotFound { segment: String, target: String },
-    #[error("spec ID {id} does not start with declared prefix {prefix}")]
+    #[error("spec ID {id} does not start with the specs file's prefix {prefix}")]
     PrefixMismatch { id: String, prefix: String },
+    #[error("spec ID {id} belongs to {path} (prefix {prefix})")]
+    OwnedByOtherFile {
+        id: String,
+        prefix: String,
+        path: String,
+    },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -306,12 +312,15 @@ pub fn add_spec(
 /// when one is given rather than at the end of the file.
 ///
 /// The segment must be registered in `index.yaml`, and the ID must start with
-/// the specs file's effective prefix: its declared `prefix:`, or the one its
-/// path implies when none is declared.
+/// the specs file's prefix: its declared `prefix:`, else the prefix its
+/// existing specs use; a file with neither (or a new file) accepts the ID's
+/// own prefix.
 ///
 /// # Errors
 /// As [`add_spec`], plus [`EditError::SegmentNotFound`] for a segment not in
-/// the index and [`EditError::SectionNotFound`] for an unknown `section`.
+/// the index, [`EditError::OwnedByOtherFile`] for an ID whose longest
+/// matching prefix belongs to another specs file, and
+/// [`EditError::SectionNotFound`] for an unknown `section`.
 pub fn add_spec_in(
     repo: &LidRepo,
     segment: &SegmentId,
@@ -376,9 +385,15 @@ pub fn add_spec_in(
     if let Some(owner) = owners.first()
         && !owners.iter().any(|f| repo.root.join(&f.path) == path)
     {
-        return Err(EditError::PrefixMismatch {
+        return Err(EditError::OwnedByOtherFile {
             id: spec_id.as_str().to_owned(),
             prefix: repo.effective_prefix(owner).unwrap_or_default(),
+            path: owner
+                .path
+                .strip_prefix(&repo.root)
+                .unwrap_or(&owner.path)
+                .display()
+                .to_string(),
         });
     }
 
@@ -658,28 +673,32 @@ fn append_spec_line(
 
 /// `text` with `line` inserted after the last spec line under the heading
 /// named `name`, or right after the heading when it has none. The section
-/// ends at the next heading of the same or a higher level.
+/// ends at the next heading of the same or a higher level. Headings and spec
+/// lines inside fenced code blocks and HTML comments do not count.
 fn insert_in_section(text: &str, name: &str, line: &str) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let level = |l: &str| {
-        let t = l.trim_end();
+    let hidden = markdown::hidden_lines(crate::parse::strip_bom(text));
+    let specs: Vec<usize> = markdown::spec_line_matches(text).map(|(i, _)| i).collect();
+    let level = |i: usize| {
+        if hidden.get(i).copied().unwrap_or(false) {
+            return None;
+        }
+        let t = lines[i].trim_end();
         let hashes = t.len() - t.trim_start_matches('#').len();
         (hashes > 0 && t[hashes..].starts_with(' ')).then_some(hashes)
     };
-    let (start, depth) = lines.iter().enumerate().find_map(|(i, l)| {
-        let d = level(l)?;
-        (l.trim_end()[d..].trim() == name.trim()).then_some((i, d))
+    let (start, depth) = (0..lines.len()).find_map(|i| {
+        let d = level(i)?;
+        (lines[i].trim_end()[d..].trim() == name.trim()).then_some((i, d))
     })?;
-    let end = lines
+    let end = (start + 1..lines.len())
+        .find(|&i| level(i).is_some_and(|d| d <= depth))
+        .unwrap_or(lines.len());
+    let at = specs
         .iter()
-        .enumerate()
-        .skip(start + 1)
-        .find(|(_, l)| level(l).is_some_and(|d| d <= depth))
-        .map_or(lines.len(), |(i, _)| i);
-    let at = (start + 1..end)
         .rev()
-        .find(|&i| lines[i].starts_with("- ["))
-        .map_or(start + 1, |i| i + 1);
+        .find(|&&i| i > start && i < end)
+        .map_or(start + 1, |&i| i + 1);
     let mut out: String = lines[..at].concat();
     if at == start + 1 {
         out.push('\n');
@@ -1579,6 +1598,161 @@ mod tests {
         let content = std::fs::read_to_string(&specs).unwrap();
         assert!(content.starts_with("---\nprefix: PAY\n---\n"), "{content}");
         assert!(content.contains("- [ ] **PAY-001**: Charge."));
+    }
+
+    #[test]
+    fn add_spec_id_owned_by_longer_prefix_names_owner() {
+        let (_dir, repo) = fixture_repo();
+        let mut input = add("ui");
+        input.parent = Some(seg("auth"));
+        add_segment(&repo, &input).unwrap();
+        let repo = reload(&repo);
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        let err = add_spec(&repo, &seg("auth"), &spec("AUTH-UI-001"), "x").unwrap_err();
+
+        assert!(
+            matches!(&err, EditError::OwnedByOtherFile { id, prefix, path }
+                if id == "AUTH-UI-001" && prefix == "AUTH-UI" && path.ends_with("ui-specs.md")),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "spec ID AUTH-UI-001 belongs to docs/intent/auth/ui/ui-specs.md (prefix AUTH-UI)"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn add_spec_undeclared_file_takes_prefix_from_its_ids() {
+        let (_dir, repo) = fixture_repo();
+        add_segment(&repo, &add("task")).unwrap();
+        let path = repo.root.join("docs/intent/task/task-specs.md");
+        let body = "# task specs\n\n- [ ] **TASK-001**: x.\n";
+        std::fs::write(&path, body).unwrap();
+        let repo = reload(&repo);
+
+        let err = add_spec(&repo, &seg("task"), &spec("ZED-009"), "y").unwrap_err();
+
+        assert!(
+            matches!(&err, EditError::PrefixMismatch { id, prefix } if id == "ZED-009" && prefix == "TASK"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+    }
+
+    #[test]
+    fn add_spec_unknown_section_is_rejected_and_writes_nothing() {
+        let (_dir, repo) = fixture_repo();
+        let path = repo.root.join("docs/intent/auth/auth-specs.md");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err =
+            add_spec_in(&repo, &seg("auth"), &spec("AUTH-005"), "x", Some("Nope")).unwrap_err();
+        assert!(
+            matches!(&err, EditError::SectionNotFound(s) if s == "Nope"),
+            "{err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn add_spec_section_on_missing_file_is_rejected_and_creates_nothing() {
+        let (_dir, repo) = fixture_repo();
+        add_segment(&repo, &add("payments")).unwrap();
+        let specs = repo.root.join("docs/intent/payments/payments-specs.md");
+        std::fs::remove_file(&specs).unwrap();
+        let repo = reload(&repo);
+        let err =
+            add_spec_in(&repo, &seg("payments"), &spec("PAY-001"), "x", Some("Main")).unwrap_err();
+        assert!(
+            matches!(&err, EditError::SectionNotFound(s) if s == "Main"),
+            "{err:?}"
+        );
+        assert!(!specs.exists());
+    }
+
+    // ── insert_in_section ───────────────────────────────────────────────────
+
+    const NEW: &str = "- [ ] **A-9**: new.\n";
+
+    #[test]
+    fn insert_in_section_goes_after_last_spec_of_a_middle_section() {
+        let text = "# s\n\n## A\n\n- [x] **A-1**: a.\n- [ ] **A-2**: b.\n\nprose\n\n## B\n\n- [ ] **A-3**: c.\n";
+        assert_eq!(
+            insert_in_section(text, "A", NEW).unwrap(),
+            "# s\n\n## A\n\n- [x] **A-1**: a.\n- [ ] **A-2**: b.\n- [ ] **A-9**: new.\n\nprose\n\n## B\n\n- [ ] **A-3**: c.\n"
+        );
+    }
+
+    #[test]
+    fn insert_in_section_without_specs_goes_after_heading() {
+        let text = "# s\n\n## A\n\nprose\n\n## B\n";
+        assert_eq!(
+            insert_in_section(text, "A", NEW).unwrap(),
+            "# s\n\n## A\n\n- [ ] **A-9**: new.\n\nprose\n\n## B\n"
+        );
+    }
+
+    #[test]
+    fn insert_in_section_includes_subsections_and_a_subsection_ends_at_next_peer() {
+        let text = "## A\n\n- [ ] **A-1**: a.\n\n### Sub\n\n- [ ] **A-2**: b.\n\n## B\n\n- [ ] **A-3**: c.\n";
+        assert_eq!(
+            insert_in_section(text, "A", NEW).unwrap(),
+            "## A\n\n- [ ] **A-1**: a.\n\n### Sub\n\n- [ ] **A-2**: b.\n- [ ] **A-9**: new.\n\n## B\n\n- [ ] **A-3**: c.\n"
+        );
+        assert_eq!(
+            insert_in_section(text, "Sub", NEW).unwrap(),
+            "## A\n\n- [ ] **A-1**: a.\n\n### Sub\n\n- [ ] **A-2**: b.\n- [ ] **A-9**: new.\n\n## B\n\n- [ ] **A-3**: c.\n"
+        );
+    }
+
+    #[test]
+    fn insert_in_last_section_runs_to_end_of_file() {
+        let text = "## A\n\n- [ ] **A-1**: a.\n\n## B\n\n- [ ] **A-2**: b.\n\ntrailing prose\n";
+        assert_eq!(
+            insert_in_section(text, "B", NEW).unwrap(),
+            "## A\n\n- [ ] **A-1**: a.\n\n## B\n\n- [ ] **A-2**: b.\n- [ ] **A-9**: new.\n\ntrailing prose\n"
+        );
+    }
+
+    #[test]
+    fn insert_in_unknown_section_is_none() {
+        assert_eq!(
+            insert_in_section("## A\n\n- [ ] **A-1**: a.\n", "B", NEW),
+            None
+        );
+    }
+
+    #[test]
+    fn insert_in_section_after_backtick_specs() {
+        let text = "## Sessions\n\n- `[x]` **A-1**: a.\n\n## Other\n";
+        assert_eq!(
+            insert_in_section(text, "Sessions", NEW).unwrap(),
+            "## Sessions\n\n- `[x]` **A-1**: a.\n- [ ] **A-9**: new.\n\n## Other\n"
+        );
+    }
+
+    #[test]
+    fn insert_in_section_skips_headings_and_specs_in_fences() {
+        // A heading inside a fence is not the section.
+        let text = "# s\n\n```md\n## Sessions\n```\n\n## Sessions\n\n- [ ] **A-1**: a.\n";
+        assert_eq!(
+            insert_in_section(text, "Sessions", NEW).unwrap(),
+            "# s\n\n```md\n## Sessions\n```\n\n## Sessions\n\n- [ ] **A-1**: a.\n- [ ] **A-9**: new.\n"
+        );
+        // A fenced heading does not end the section, and a fenced spec is not
+        // the last spec.
+        let text = "## A\n\n- [ ] **A-1**: a.\n\n```\n# not a heading\n- [ ] **A-8**: example\n```\n\n- [ ] **A-2**: b.\n";
+        assert_eq!(
+            insert_in_section(text, "A", NEW).unwrap(),
+            "## A\n\n- [ ] **A-1**: a.\n\n```\n# not a heading\n- [ ] **A-8**: example\n```\n\n- [ ] **A-2**: b.\n- [ ] **A-9**: new.\n"
+        );
+        let text = "## A\n\n- [ ] **A-1**: a.\n\n<!--\n- [ ] **A-8**: old\n-->\n";
+        assert_eq!(
+            insert_in_section(text, "A", NEW).unwrap(),
+            "## A\n\n- [ ] **A-1**: a.\n- [ ] **A-9**: new.\n\n<!--\n- [ ] **A-8**: old\n-->\n"
+        );
     }
 
     // ── set_spec_status ─────────────────────────────────────────────────────
