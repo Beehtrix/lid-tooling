@@ -97,6 +97,34 @@ async function nodeData(id: string): Promise<RenderedNode | null> {
     );
 }
 
+interface Viewport {
+    pan: { x: number; y: number };
+    zoom: number;
+    /** Whether every node lies inside the visible part of the canvas. */
+    allVisible: boolean;
+}
+
+async function viewport(): Promise<Viewport> {
+    return driver.executeScript<Viewport>(
+        `const cy = window.__lidCy;
+         const e = cy.extent();
+         const b = cy.nodes().boundingBox();
+         const p = cy.pan();
+         return {
+             pan: { x: Math.round(p.x), y: Math.round(p.y) },
+             zoom: cy.zoom(),
+             // cy.fit() lines the box up with the edges, give or take rounding.
+             allVisible: b.x1 >= e.x1 - 1 && b.x2 <= e.x2 + 1 && b.y1 >= e.y1 - 1 && b.y2 <= e.y2 + 1,
+         };`,
+    );
+}
+
+/** Fires the page's resize event and waits out its debounce. */
+async function resizePage(): Promise<void> {
+    await driver.executeScript(`window.dispatchEvent(new Event('resize'));`);
+    await driver.sleep(400);
+}
+
 describe('Intent Navigator (UI)', function () {
     this.timeout(120_000);
 
@@ -248,5 +276,65 @@ describe('Intent Navigator (UI)', function () {
         await clickNode('auth', 'context');
         const menu = await driver.findElement(By.css('#ctxmenu'));
         await waitUntil('context menu visible', () => menu.isDisplayed());
+    });
+
+    it('re-fits the graph on resize while the user has not panned or zoomed', async () => {
+        await driver.findElement(By.css('#btn-fit')).click();
+        await driver.executeScript('window.__lidCy.panBy({ x: 5000, y: 0 });');
+        assert.strictEqual((await viewport()).allVisible, false, 'the graph was moved out of view');
+        await resizePage();
+        const after = await viewport();
+        assert.strictEqual(after.allVisible, true, `the resize re-fitted the graph: ${JSON.stringify(after)}`);
+    });
+
+    it('keeps the user\'s own pan on resize', async () => {
+        await driver.findElement(By.css('#btn-fit')).click();
+        await driver.executeScript(`window.__lidCy.panBy({ x: 300, y: 0 }); window.__lidCy.emit('dragpan');`);
+        const before = await viewport();
+        await resizePage();
+        assert.deepStrictEqual((await viewport()).pan, before.pan);
+    });
+
+    it('"Fit" makes resizes re-fit again after the user panned', async () => {
+        await driver.executeScript(`window.__lidCy.panBy({ x: 300, y: 0 }); window.__lidCy.emit('dragpan');`);
+        await driver.findElement(By.css('#btn-fit')).click();
+        await driver.executeScript('window.__lidCy.panBy({ x: 5000, y: 0 });');
+        await resizePage();
+        const after = await viewport();
+        assert.strictEqual(after.allVisible, true, `the resize re-fitted the graph: ${JSON.stringify(after)}`);
+    });
+
+    it('a resize does not undo navigating to a linked segment', async () => {
+        await driver.findElement(By.css('#btn-fit')).click();
+        await clickNode('auth');
+        await waitUntil('auth panel', async () => (await text('#panel-title')) === 'auth');
+        await driver.findElement(By.css('.chip[data-nav="billing"]')).click();
+        await waitUntil('billing panel', async () => (await text('#panel-title')) === 'billing');
+        await driver.sleep(500); // the centring animation
+        const before = await viewport();
+        await resizePage();
+        assert.deepStrictEqual((await viewport()).pan, before.pan);
+    });
+
+    it('the toolbar wraps instead of clipping its controls in a narrow page', async () => {
+        // The editor's panel width varies by machine, so measure both cases at a set width.
+        await driver.executeScript(`document.body.style.width = '1600px';`);
+        try {
+            const wide = await driver.executeScript<number>(`return document.getElementById('toolbar').offsetHeight;`);
+            assert.strictEqual(wide, 38, 'one 38px row when the page is wide enough');
+            await driver.executeScript(`document.body.style.width = '320px';`);
+            const clipped = await driver.executeScript<string[]>(
+                `const bar = document.getElementById('toolbar').getBoundingClientRect();
+                 return [...document.getElementById('toolbar').children]
+                     .filter(c => {
+                         const r = c.getBoundingClientRect();
+                         return r.right > bar.right + 0.5 || r.bottom > bar.bottom + 0.5;
+                     })
+                     .map(c => c.id || c.textContent.trim());`,
+            );
+            assert.deepStrictEqual(clipped, [], 'every toolbar control lies inside the toolbar');
+        } finally {
+            await driver.executeScript(`document.body.style.width = '';`);
+        }
     });
 });

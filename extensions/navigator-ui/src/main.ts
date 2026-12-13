@@ -400,6 +400,7 @@ function navigateToNode(id: string): void {
     const node = cy.getElementById(id);
     if (!node.length) return;
     cy.animate({ center: { eles: node }, zoom: cy.zoom() }, { duration: 250 });
+    viewportChosen = true;
     openPanel(node.data('nodeData') as GraphNode, editMode);
 }
 
