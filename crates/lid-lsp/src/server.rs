@@ -2034,6 +2034,69 @@ mod tests {
             assert_eq!(auth.status, "AUDITED", "{graph:?}");
         }
 
+        static PANICKING_ONCE_CALLS: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+
+        fn panicking_once(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
+            let calls = PANICKING_ONCE_CALLS.fetch_add(1, Ordering::SeqCst);
+            assert!(calls > 0, "a defect in the first load");
+            load(start, base_cache)
+        }
+
+        /// A discovery panic blocks lid/graph as a failed load does: it
+        /// answers the load error and does not load again, until a reload
+        /// succeeds.
+        #[tokio::test]
+        async fn lid_graph_after_a_panicking_discovery_answers_the_load_error_until_a_reload() {
+            let dir = tempfile::tempdir().unwrap();
+            let arrows = dir.path().join("docs/arrows");
+            std::fs::create_dir_all(&arrows).unwrap();
+            std::fs::write(
+                arrows.join("index.yaml"),
+                "schema_version: 2\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n",
+            )
+            .unwrap();
+            std::fs::write(arrows.join("auth.md"), "# auth\n").unwrap();
+            let mut h = Harness::start(dir.path(), panicking_once).await;
+            let summary = h.next("lid/checkSummary").await;
+            assert_eq!(summary["params"]["status"], "loadError", "{summary}");
+
+            for _ in 0..2 {
+                let error = h
+                    .service
+                    .inner()
+                    .graph(GraphParams { root: None })
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code, tower_lsp::jsonrpc::ErrorCode::InternalError);
+                assert_eq!(
+                    Some(&*error.message),
+                    check_summary::internal_error().message.as_deref()
+                );
+            }
+            assert_eq!(
+                PANICKING_ONCE_CALLS.load(Ordering::SeqCst),
+                1,
+                "lid/graph loaded the project again"
+            );
+
+            let index = Url::from_file_path(arrows.join("index.yaml")).unwrap();
+            h.call(
+                Request::build("textDocument/didSave")
+                    .params(json!({"textDocument": {"uri": index}}))
+                    .finish(),
+            )
+            .await;
+            h.next("lid/graphChanged").await;
+            let graph = h
+                .service
+                .inner()
+                .graph(GraphParams { root: None })
+                .await
+                .unwrap();
+            assert!(graph.nodes.iter().any(|n| n.id == "auth"), "{graph:?}");
+        }
+
         /// References and rename read the citing files on a blocking
         /// thread; they still find a file that is not open.
         #[tokio::test]
