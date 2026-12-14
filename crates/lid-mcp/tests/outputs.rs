@@ -486,6 +486,44 @@ async fn impact_and_check_resources() {
     assert!(text.contains("**Fix:**"), "{text}");
 }
 
+/// A schema-1 project whose `auth` and `billing` arrow docs both list one
+/// specs file: `lid_impact` names both segments.
+// @spec MCP-062
+#[tokio::test]
+async fn impact_in_a_schema_1_project_names_every_segment_listing_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n  billing:\n    status: MAPPED\n    detail: billing.md\n",
+    );
+    write(
+        dir.path(),
+        "docs/arrows/auth.md",
+        "## References\n\n### EARS\n- `docs/specs/shared.md`\n",
+    );
+    write(
+        dir.path(),
+        "docs/arrows/billing.md",
+        "## References\n\n### EARS\n- `docs/specs/shared.md`\n",
+    );
+    write(
+        dir.path(),
+        "docs/specs/shared.md",
+        "# shared\n\n- [x] **SHARED-001**: The system shall share.\n",
+    );
+    let root = dir.path().to_string_lossy().into_owned();
+    let c = connect().await;
+    let v = ok(
+        &c,
+        "lid_impact",
+        json!({"project_root": root, "files": ["docs/specs/shared.md"]}),
+    )
+    .await;
+    assert_eq!(v["specs"], json!(["SHARED-001"]));
+    assert_eq!(v["segments"], json!(["auth", "billing"]));
+}
+
 // @spec MCP-064
 #[tokio::test]
 async fn check_leaves_out_what_a_baseline_records() {

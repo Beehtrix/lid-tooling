@@ -976,25 +976,45 @@ fn sccs(nodes: &BTreeSet<String>, edges: &[(String, String)]) -> Vec<Vec<String>
 // ── Impact (features/005-lidc-impact.md) ──────────────────────────────
 
 impl Model {
-    /// The segment a `<seg>-specs.md` / `<seg>-design.md` file belongs to,
-    /// by file name, when that segment is registered.
-    fn segment_of(&self, rel: &str, suffix: &str) -> Option<String> {
+    /// The segments a specs file or design doc belongs to: in a schema-1
+    /// project every segment whose arrow doc lists it, else the registered
+    /// segment its `<seg>-specs.md` / `<seg>-design.md` file name names.
+    fn segments_of(&self, rel: &str, suffix: &str) -> BTreeSet<String> {
         // cli.md §lidc impact: a specs or design doc touches its segment,
-        // which in the flat layout is first the one whose arrow doc lists it.
-        let listing = (self.schema == 1)
-            .then(|| {
-                self.listed
-                    .iter()
-                    .find(|(_, files)| files.iter().any(|f| f == rel))
-                    .map(|(seg, _)| seg.clone())
-            })
-            .flatten();
-        if listing.is_some() {
-            return listing;
+        // which in a schema-1 project is every segment whose arrow doc
+        // lists it.
+        if self.schema == 1 {
+            let listing: BTreeSet<String> = self
+                .listed
+                .iter()
+                .filter(|(_, files)| files.iter().any(|f| f == rel))
+                .map(|(seg, _)| seg.clone())
+                .collect();
+            if !listing.is_empty() {
+                return listing;
+            }
+            // project-layout.md §Schema 1 projects: else the segment it is
+            // named after as docs/specs/<seg>.md or docs/llds/<seg>.md.
+            let named: BTreeSet<String> = self
+                .segments
+                .iter()
+                .filter(|seg| {
+                    format!("docs/specs/{seg}.md") == rel || format!("docs/llds/{seg}.md") == rel
+                })
+                .cloned()
+                .collect();
+            if !named.is_empty() {
+                return named;
+            }
         }
-        let name = Path::new(rel).file_name()?.to_str()?;
-        let seg = name.strip_suffix(suffix)?;
-        self.segments.contains(seg).then(|| seg.to_owned())
+        Path::new(rel)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(suffix))
+            .filter(|seg| self.segments.contains(*seg))
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
     }
 
     /// Expected `lidc --json impact` for root-relative `files`, written
@@ -1017,10 +1037,10 @@ impl Model {
             let mut segs = BTreeSet::new();
             for sf in self.spec_files.iter().filter(|sf| sf.rel == *f) {
                 specs.extend(sf.specs.iter().map(|s| s.id.clone()));
-                segs.extend(self.segment_of(&sf.rel, "-specs.md"));
+                segs.extend(self.segments_of(&sf.rel, "-specs.md"));
             }
             if self.design_docs.contains(f) {
-                segs.extend(self.segment_of(f, "-design.md"));
+                segs.extend(self.segments_of(f, "-design.md"));
             }
             for (seg, detail) in &self.details {
                 if detail == f {
@@ -1030,7 +1050,7 @@ impl Model {
             for id in &specs {
                 for sf in &self.spec_files {
                     if sf.specs.iter().any(|s| s.id == *id) {
-                        segs.extend(self.segment_of(&sf.rel, "-specs.md"));
+                        segs.extend(self.segments_of(&sf.rel, "-specs.md"));
                     }
                 }
             }

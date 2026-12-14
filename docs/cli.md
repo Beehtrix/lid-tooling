@@ -358,9 +358,9 @@ git diff --name-only main | lidc impact -
 Maps changed files to what they touch. Paths may be root-relative or absolute; `-` reads one path per line from stdin.
 
 - A code or test file touches the spec IDs it cites.
-- A specs file touches the specs it defines and its segment.
-- A design doc or arrow doc touches its segment.
-- A spec touches the segment whose specs file defines it.
+- A specs file touches the specs it defines and its segment (in a schema-1 project, every segment whose arrow doc lists it).
+- A design doc or arrow doc touches its segment (for a design doc in a schema-1 project, every segment whose arrow doc lists it).
+- A spec touches the segments whose specs file defines it.
 - The dependents are the segments reached from those through `blocks` and `children`, and the segments that list them in `blockedBy`: one hop, or every hop with `--transitive`.
 
 `--json` prints `{files: [{path, specs, segments}], specs, segments, dependents, unmapped}`, the same document as the `lid_impact` MCP tool. Files that map to nothing are listed under `unmapped`, never dropped. Any result is success.

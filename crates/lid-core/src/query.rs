@@ -207,29 +207,44 @@ impl LidRepo {
         Ok((id, file))
     }
 
-    /// The registered segment a specs file or design doc belongs to: by its
-    /// `<segment>-specs.md` or `<segment>-design.md` file name, and in the
-    /// flat layout first the segment whose arrow doc lists it under `### EARS`
-    /// or `### LLD`.
-    fn segment_of_intent_file(&self, path: &Path, suffix: &str) -> Option<SegmentId> {
-        self.segment_listing(path).or_else(|| {
-            let stem = path.file_name()?.to_str()?.strip_suffix(suffix)?;
-            self.index
-                .arrows
-                .keys()
-                .find(|id| id.as_ref() == stem)
-                .cloned()
-        })
+    /// The registered segments a specs file or design doc belongs to: in
+    /// a schema-1 project every segment whose arrow doc lists it under
+    /// `### EARS` or `### LLD`, then by its `<segment>-specs.md` or
+    /// `<segment>-design.md` file name.
+    fn segments_of_intent_file(&self, path: &Path, suffix: &str) -> BTreeSet<SegmentId> {
+        let listing = self.segments_listing(path);
+        if !listing.is_empty() {
+            return listing;
+        }
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(suffix))
+        else {
+            return BTreeSet::new();
+        };
+        self.index
+            .arrows
+            .keys()
+            .filter(|id| id.as_ref() == stem)
+            .cloned()
+            .collect()
     }
 
-    /// In the flat layout, the segment whose arrow doc lists `path` under
-    /// `### EARS` or `### LLD`, else the segment `<seg>` that `path` is
-    /// `docs/specs/<seg>.md` or `docs/llds/<seg>.md` of.
-    fn segment_listing(&self, path: &Path) -> Option<SegmentId> {
-        if self.layout() == crate::repo::Layout::Flat {
-            let file = self.absolute(path);
-            let arrows = self.root.join("docs").join("arrows");
-            let listed = self.index.arrows.iter().find_map(|(id, seg)| {
+    /// In a schema-1 project, every segment whose arrow doc lists `path`
+    /// under `### EARS` or `### LLD`, else the segment `path` is named after
+    /// as `docs/specs/<seg>.md` or `docs/llds/<seg>.md`.
+    fn segments_listing(&self, path: &Path) -> BTreeSet<SegmentId> {
+        if self.layout() != crate::repo::Layout::Flat {
+            return BTreeSet::new();
+        }
+        let file = self.absolute(path);
+        let arrows = self.root.join("docs").join("arrows");
+        let listed: BTreeSet<SegmentId> = self
+            .index
+            .arrows
+            .iter()
+            .filter_map(|(id, seg)| {
                 let doc_path = arrows.join(&seg.detail);
                 let doc = self
                     .arrow_docs
@@ -242,22 +257,23 @@ impl LidRepo {
                     .filter_map(|raw| crate::parse::markdown::arrow_ref_path(raw))
                     .any(|rel| self.root.join(rel) == file)
                     .then(|| id.clone())
-            });
-            return listed.or_else(|| {
-                let docs = self.root.join("docs");
-                self.index
-                    .arrows
-                    .keys()
-                    .find(|id| {
-                        let name = format!("{id}.md");
-                        ["specs", "llds"]
-                            .iter()
-                            .any(|kind| docs.join(kind).join(&name) == file)
-                    })
-                    .cloned()
-            });
+            })
+            .collect();
+        if !listed.is_empty() {
+            return listed;
         }
-        None
+        let docs = self.root.join("docs");
+        self.index
+            .arrows
+            .keys()
+            .filter(|id| {
+                let name = format!("{id}.md");
+                ["specs", "llds"]
+                    .iter()
+                    .any(|kind| docs.join(kind).join(&name) == file)
+            })
+            .cloned()
+            .collect()
     }
 
     /// The segments whose specs file defines `id`.
@@ -265,7 +281,7 @@ impl LidRepo {
         self.specs
             .iter()
             .filter(|f| f.specs.iter().any(|s| s.id == *id))
-            .filter_map(|f| self.segment_of_intent_file(&f.path, "-specs.md"))
+            .flat_map(|f| self.segments_of_intent_file(&f.path, "-specs.md"))
             .collect()
     }
 
@@ -276,7 +292,8 @@ impl LidRepo {
     ///
     /// A code or test file touches the specs it cites. A specs file touches
     /// the specs it defines. A specs file, design doc or arrow doc touches its
-    /// segment, and a cited spec touches the segment that defines it.
+    /// segment (in a schema-1 project, every segment whose arrow doc lists
+    /// it), and a cited spec touches the segments that define it.
     #[must_use]
     pub fn impact(&self, files: &[PathBuf], transitive: bool) -> Impact {
         let mut out = Impact::default();
@@ -294,12 +311,12 @@ impl LidRepo {
             for f in &self.specs {
                 if self.absolute(&f.path) == abs {
                     specs.extend(f.specs.iter().map(|s| s.id.clone()));
-                    segments.extend(self.segment_of_intent_file(&f.path, "-specs.md"));
+                    segments.extend(self.segments_of_intent_file(&f.path, "-specs.md"));
                 }
             }
             for d in &self.llds {
                 if self.absolute(&d.path) == abs {
-                    segments.extend(self.segment_of_intent_file(&d.path, "-design.md"));
+                    segments.extend(self.segments_of_intent_file(&d.path, "-design.md"));
                 }
             }
             let arrows = self.root.join("docs").join("arrows");

@@ -162,6 +162,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- In a schema-1 project, `lidc impact` and `lid_impact` report every segment whose arrow doc lists a changed specs file
+  or design doc, and their dependents, instead of only the first segment in ID order. A code file citing a spec in such
+  a file touches all of those segments too.
 - A baseline no longer renumbers the copies of a finding: `lidc check --json` and `lid_check` number the `-2`, `-3`, …
   suffixes of finding IDs over every finding, before the baseline sets any aside, so a finding has the same ID with or
   without the baseline. In a baselined run, a copy after a baselined one changes its ID once, to the one it has

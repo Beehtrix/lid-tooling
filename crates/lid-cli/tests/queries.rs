@@ -139,3 +139,50 @@ fn impact_reads_stdin_and_lists_unmapped() {
         .success()
         .stdout(contains("unmapped:   nope.rs"));
 }
+
+/// A schema-1 project whose `auth` and `billing` arrow docs both list one
+/// specs file: impact names both segments.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_names_every_segment_listing_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (rel, text) in [
+        (
+            "docs/arrows/index.yaml",
+            "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n  billing:\n    status: MAPPED\n    detail: billing.md\n",
+        ),
+        (
+            "docs/arrows/auth.md",
+            "## References\n\n### EARS\n- `docs/specs/shared.md`\n",
+        ),
+        (
+            "docs/arrows/billing.md",
+            "## References\n\n### EARS\n- `docs/specs/shared.md`\n",
+        ),
+        (
+            "docs/specs/shared.md",
+            "# shared\n\n- [x] **SHARED-001**: The system shall share.\n",
+        ),
+    ] {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let out = Command::cargo_bin("lidc")
+        .unwrap()
+        .arg("--root")
+        .arg(root)
+        .args(["--json", "impact", "docs/specs/shared.md"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["segments"], serde_json::json!(["auth", "billing"]));
+    assert_eq!(
+        v["files"][0]["segments"],
+        serde_json::json!(["auth", "billing"])
+    );
+}

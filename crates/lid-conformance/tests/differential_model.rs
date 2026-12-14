@@ -417,6 +417,21 @@ fn generator_exercises_every_impact_case() {
             if n(&one, "specs") > 0 && n(&one, "segments") == 0 {
                 hit("undefined spec, no segment");
             }
+            let listers: Vec<&str> = model
+                .listed
+                .iter()
+                .filter(|(_, files)| files.contains(&f))
+                .map(|(seg, _)| seg.as_str())
+                .collect();
+            let segments: std::collections::BTreeSet<&str> = one["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            if listers.len() > 1 && listers.iter().all(|s| segments.contains(s)) {
+                hit("shared listing (flat)");
+            }
         }
     }
     eprintln!("impact mix over 200 projects: {seen:#?}");
@@ -429,6 +444,7 @@ fn generator_exercises_every_impact_case() {
         "one-hop dependents",
         "transitive adds dependents",
         "undefined spec, no segment",
+        "shared listing (flat)",
     ] {
         assert!(seen.contains_key(want), "generator never produced: {want}");
     }
