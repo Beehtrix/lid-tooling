@@ -38,7 +38,7 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `index.yaml`, read by `lidc check`, `lid_check` and `lid-lsp`, so the editor shows failing tests (`proven-coverage`)
   and lost links (`lost-links`) too. Explicit `--results`/`--base` (or `results`/`base` on `lid_check`) win;
   `--no-results` and `--no-base` turn the settings off, as does an `--only` or `checks` that leaves out their check.
-  `lid-lsp` logs and skips results or a revision it cannot read; `lidc` and `lid_check` report them as errors.
+  Results or a revision that cannot be read are errors in all three; `lid-lsp` shows the other findings too.
 - `schema_version: 1` projects (LID 1.0 and 1.1's flat `docs/specs/` and `docs/llds/` layout) load and are checked
   like version 2 ones, instead of being refused. Adding a segment or creating a design doc still needs version 2.
 - `lidc stamp [ID…] [--verdict TEXT]` (and the `lid_stamp` MCP tool) records, in `docs/arrows/stamps.yaml`, a hash
@@ -91,6 +91,9 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   (`skipped: Vec::new()`).
 - `lid-lsp` answers references, rename and code-action requests, which read every file citing a spec, on a blocking
   thread, so on a large project they no longer hold up the async workers serving other requests.
+- A `settings.results` or `settings.base` that `lid-lsp` cannot apply is reported as a `schema` error on its line of
+  `index.yaml` (`results:` or `base:`), instead of only in the log, as `lidc check` fails on it: a failing test or a
+  lost link no longer looks clean in the editor.
 - A `settings.baseline` that `lid-lsp` cannot read is reported as a `schema` error on the `baseline:` line of
   `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):
@@ -162,6 +165,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- `lid-lsp` watches the files of a `settings.results` entry whose literal part holds a `}` (`out}/*.xml`), the files
+  of one with `.` components (`r/./*.xml`), and the git refs of `settings.base` in a directory whose name holds `[`,
+  `{` or `}`, as it watches the paths arrow docs declare: it no longer registers a watcher glob that matches nothing
+  or that a client may reject.
 - An `index.yaml` with `schema_version` that lists its segments under `segments:` instead of `arrows:` no longer
   loads silently as a project with no segments: the `schema` check reports it as an error.
 - In a schema-1 project, `lidc impact` and `lid_impact` report every segment whose arrow doc lists a changed specs file

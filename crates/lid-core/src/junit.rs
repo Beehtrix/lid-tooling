@@ -140,7 +140,10 @@ pub fn read_results(files: &[PathBuf]) -> Result<Vec<TestCase>, JunitError> {
 /// Directories a results glob skips unless it names them.
 const PRUNED_DIRS: [&str; 2] = [".git", "node_modules"];
 
-fn is_glob(s: &str) -> bool {
+/// Whether `s` holds a glob character: [`expand`] reads a pattern's
+/// components before the first that does literally.
+#[must_use]
+pub fn is_glob(s: &str) -> bool {
     s.contains(['*', '?', '[', '{'])
 }
 

@@ -1721,7 +1721,7 @@ fn every_surface_reads_test_results_from_the_settings() {
 }
 
 #[test]
-fn lsp_skips_results_it_cannot_read_and_shows_the_rest() {
+fn lsp_reports_results_and_base_it_cannot_apply_and_shows_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     project_with_results(
@@ -1729,12 +1729,26 @@ fn lsp_skips_results_it_cannot_read_and_shows_the_rest() {
         "settings:\n  results: [missing/*.xml]\n  base: no-such-branch\n",
     );
     write(root, "tests/orphan.rs", "// @spec AUTH-999\n");
-    let expected = lid_conformance::norm::bag([(
-        "reverse-orphan".to_owned(),
-        "error".to_owned(),
-        Some("tests/orphan.rs".to_owned()),
-        Some(1),
-    )]);
+    // Each setting not applied is an error on its line of index.yaml, as
+    // `lidc check` fails on it.
+    let schema = || {
+        (
+            "schema".to_owned(),
+            "error".to_owned(),
+            Some("docs/arrows/index.yaml".to_owned()),
+            None,
+        )
+    };
+    let expected = lid_conformance::norm::bag([
+        (
+            "reverse-orphan".to_owned(),
+            "error".to_owned(),
+            Some("tests/orphan.rs".to_owned()),
+            Some(1),
+        ),
+        schema(),
+        schema(),
+    ]);
     let lsp = lid_conformance::surfaces::lsp::findings(root).diagnostics;
     assert_eq!(
         lid_conformance::norm::without_lines(&lsp),

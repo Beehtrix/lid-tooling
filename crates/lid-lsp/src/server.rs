@@ -49,6 +49,7 @@ use std::time::Duration;
 use lid_core::checks::{CheckId, Finding};
 use lid_core::git::GitDirs;
 use lid_core::lost_links::BaseCache;
+use lid_core::settings::EvidenceError;
 use lid_core::{DocStore, LidError, LidRepo};
 use tokio::sync::{Mutex, OnceCell, RwLock};
 use tower_lsp::jsonrpc::{Error, Result};
@@ -133,12 +134,17 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
                 let mut cache = base_cache.lock().unwrap_or_else(PoisonError::into_inner);
                 lid_core::settings::base_findings_cached(&repo, &mut cache)
             };
-            // Results or a revision that cannot be read add nothing; the
-            // other findings are still shown.
+            // Results or a revision that cannot be read add none of their
+            // findings; the others are still shown, and one more says why,
+            // since `lidc check` fails on it.
+            let mut unapplied = Vec::new();
             for extra in [base, lid_core::settings::results_findings(&repo)] {
                 match extra {
                     Ok(more) => findings.extend(more),
-                    Err(e) => tracing::warn!(error = %e, "setting not applied"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "setting not applied");
+                        unapplied.push(unapplied_evidence(&repo, &e));
+                    }
                 }
             }
             if let Some(path) = repo.settings().baseline {
@@ -153,6 +159,8 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
                     }
                 }
             }
+            // After the baseline, which cannot hide them.
+            findings.extend(unapplied);
             let map = wsd::group_findings(&repo.root, &findings);
             let git = repo.settings().base.is_some().then(|| {
                 lid_core::git::git_dirs(&repo.root)
@@ -188,31 +196,66 @@ fn load(start: &Path, base_cache: &StdMutex<BaseCache>) -> Load {
 /// `settings.baseline` that cannot be applied: the editor then shows every
 /// finding, while `lidc check` stops with this error.
 fn unreadable_baseline(repo: &LidRepo, error: &lid_core::settings::ApplyBaselineError) -> Finding {
+    settings_error(
+        repo,
+        "baseline",
+        format!(
+            "settings.baseline is not applied ({error}), so every finding is shown; `lidc check` fails on this"
+        ),
+        "point settings.baseline at a baseline file, or write one with `lidc check --write-baseline`",
+    )
+}
+
+/// The `schema` error on `index.yaml`'s `results:` or `base:` line for a
+/// `settings.results` or `settings.base` that cannot be applied: the editor
+/// then shows the other findings without its, while `lidc check` fails on
+/// this error.
+fn unapplied_evidence(repo: &LidRepo, error: &EvidenceError) -> Finding {
+    let (key, check, remediation) = match error {
+        EvidenceError::Base { .. } => (
+            "base",
+            CheckId::LostLinks,
+            "point settings.base at a revision git can read",
+        ),
+        EvidenceError::Results(_) | EvidenceError::Outside { .. } => (
+            "results",
+            CheckId::ProvenCoverage,
+            "run the tests so the JUnit files exist, or fix settings.results",
+        ),
+    };
+    settings_error(
+        repo,
+        key,
+        format!(
+            "{error}; not applied, so its {check} findings are not shown; `lidc check` fails on this"
+        ),
+        remediation,
+    )
+}
+
+/// A `schema` error with `message` on the line of `key` in `index.yaml`'s
+/// `settings:` block (see [`settings_key_line`]).
+fn settings_error(repo: &LidRepo, key: &str, message: String, remediation: &str) -> Finding {
     let index = repo.root.join("docs").join("arrows").join("index.yaml");
     let line = std::fs::read_to_string(&index)
         .ok()
-        .and_then(|text| baseline_line(&text));
+        .and_then(|text| settings_key_line(&text, key));
     Finding {
         check: CheckId::Schema,
         severity: lid_core::checks::Severity::Error,
         category: lid_core::checks::Category::Schema,
-        message: format!(
-            "settings.baseline is not applied ({error}), so every finding is shown; `lidc check` fails on this"
-        ),
+        message,
         location: Some(lid_core::checks::Location { path: index, line }),
         spec: None,
-        remediation: Some(
-            "point settings.baseline at a baseline file, or write one with `lidc check --write-baseline`"
-                .to_owned(),
-        ),
+        remediation: Some(remediation.to_owned()),
         related: Vec::new(),
     }
 }
 
-/// The 1-based line of `baseline:` in the top-level `settings:` block of
+/// The 1-based line of `key:` in the top-level `settings:` block of
 /// `index.yaml`'s `text`, else the `settings:` line itself (a flow mapping
 /// such as `settings: {baseline: x}` has no line of its own for the key).
-fn baseline_line(text: &str) -> Option<usize> {
+fn settings_key_line(text: &str, key: &str) -> Option<usize> {
     let mut in_settings = false;
     let mut settings_line = None;
     for (i, line) in text.lines().enumerate() {
@@ -223,7 +266,7 @@ fn baseline_line(text: &str) -> Option<usize> {
             }
             continue;
         }
-        if in_settings && yaml_key(line) == Some("baseline") {
+        if in_settings && yaml_key(line) == Some(key) {
             return Some(i + 1);
         }
     }
@@ -440,44 +483,97 @@ fn glob_literal(path: &str) -> String {
 /// The registration ID of [`evidence_globs`]' watchers.
 const EVIDENCE_WATCHER: &str = "lid-evidence-watcher";
 
+/// A file watcher's glob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WatchGlob {
+    /// A glob matched against the workspace's files.
+    Workspace(String),
+    /// `pattern` under the directory `dir`, which is taken literally and
+    /// may lie outside the workspace.
+    Under { dir: PathBuf, pattern: &'static str },
+}
+
+impl WatchGlob {
+    /// The glob as one string, the directory of [`Self::Under`] escaped
+    /// with [`glob_literal`].
+    fn plain(&self) -> String {
+        match self {
+            Self::Workspace(glob) => glob.clone(),
+            Self::Under { dir, pattern } => Path::new(&glob_literal(&dir.to_string_lossy()))
+                .join(pattern)
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+}
+
+/// `pattern`, a `settings.results` entry, as a glob matching the files
+/// `lid-core` reads for it: the components before the first with a glob
+/// character are literal ([`lid_core::junit::is_glob`]), so a path with
+/// none names one file.
+fn results_glob(pattern: &str) -> String {
+    let mut literal = true;
+    pattern
+        .split('/')
+        // `lid-core` skips `.` components.
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(|part| {
+            literal &= !lid_core::junit::is_glob(part);
+            if literal {
+                glob_literal(part)
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// What the project reads that only its own files name, as watcher globs:
 /// the test and code paths its arrow docs declare, which hold citations in
 /// files of any extension; the JUnit files `settings.results` names; and
-/// with `settings.base` the git refs that can move it, at their absolute
-/// paths in `git` (a linked worktree or a submodule keeps them outside the
-/// workspace). A change there reloads the project, so re-running the tests
-/// or moving the base refreshes `proven-coverage` and `lost-links`.
-fn evidence_globs(repo: &LidRepo, git: Option<&GitDirs>) -> Vec<String> {
+/// with `settings.base` the git refs that can move it, under their
+/// directories in `git` (a linked worktree or a submodule keeps them
+/// outside the workspace). A change there reloads the project, so
+/// re-running the tests or moving the base refreshes `proven-coverage` and
+/// `lost-links`.
+fn evidence_globs(repo: &LidRepo, git: Option<&GitDirs>) -> Vec<WatchGlob> {
     let settings = repo.settings();
     let classifier = lid_core::parse::source::PathClassifier::from_arrow_docs(&repo.arrow_docs);
-    let mut globs: Vec<String> = classifier
+    let mut globs: Vec<WatchGlob> = classifier
         .declared()
         .map(|p| glob_literal(&p.to_string_lossy()))
         .flat_map(|p| [format!("**/{p}"), format!("**/{p}/**")])
+        .map(WatchGlob::Workspace)
         .collect();
-    globs.extend(settings.results.iter().map(|p| {
-        let p = p.trim_start_matches("./");
-        // Relative to the project root, which may sit anywhere in the
-        // workspace.
-        if Path::new(p).is_absolute() {
-            p.to_owned()
-        } else {
-            format!("**/{p}")
-        }
-    }));
+    // Relative to the project root, which may sit anywhere in the
+    // workspace: `lid-core` takes no absolute entry.
+    globs.extend(
+        settings
+            .results
+            .iter()
+            .map(|p| WatchGlob::Workspace(format!("**/{}", results_glob(p)))),
+    );
     if settings.base.is_some() {
         match git {
-            Some(git) => globs.extend(
-                [
-                    git.git_dir.join("HEAD"),
-                    git.common_dir.join("refs").join("**"),
-                    git.common_dir.join("packed-refs"),
-                ]
-                .map(|p| p.to_string_lossy().into_owned()),
-            ),
+            Some(git) => globs.extend([
+                WatchGlob::Under {
+                    dir: git.git_dir.clone(),
+                    pattern: "HEAD",
+                },
+                WatchGlob::Under {
+                    dir: git.common_dir.join("refs"),
+                    pattern: "**",
+                },
+                WatchGlob::Under {
+                    dir: git.common_dir.clone(),
+                    pattern: "packed-refs",
+                },
+            ]),
             // Git could not say: where a plain checkout keeps them.
             None => globs.extend(
-                ["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"].map(str::to_owned),
+                ["**/.git/HEAD", "**/.git/refs/**", "**/.git/packed-refs"]
+                    .map(|g| WatchGlob::Workspace(g.to_owned())),
             ),
         }
     }
@@ -485,25 +581,21 @@ fn evidence_globs(repo: &LidRepo, git: Option<&GitDirs>) -> Vec<String> {
 }
 
 /// `glob` as a watcher. A client matches a plain glob only inside the
-/// workspace, so an absolute one, which may lie outside it, becomes a
-/// pattern relative to its directory when the client takes those.
-fn watcher(glob: &str, relative_patterns: bool) -> FileSystemWatcher {
-    let path = Path::new(glob);
-    let relative = path
-        .parent()
-        .zip(path.file_name())
-        .filter(|_| relative_patterns && path.is_absolute())
-        .and_then(|(dir, name)| {
-            Some(RelativePattern {
-                base_uri: OneOf::Right(Url::from_directory_path(dir).ok()?),
-                pattern: name.to_string_lossy().into_owned(),
-            })
-        });
+/// workspace, so one under a directory, which may lie outside it, becomes
+/// a pattern relative to that directory when the client takes those.
+fn watcher(glob: &WatchGlob, relative_patterns: bool) -> FileSystemWatcher {
+    let relative = match glob {
+        WatchGlob::Under { dir, pattern } if relative_patterns => Url::from_directory_path(dir)
+            .ok()
+            .map(|base| RelativePattern {
+                base_uri: OneOf::Right(base),
+                pattern: (*pattern).to_owned(),
+            }),
+        _ => None,
+    };
     FileSystemWatcher {
-        glob_pattern: relative.map_or_else(
-            || GlobPattern::String(glob.to_owned()),
-            GlobPattern::Relative,
-        ),
+        glob_pattern: relative
+            .map_or_else(|| GlobPattern::String(glob.plain()), GlobPattern::Relative),
         kind: None,
     }
 }
@@ -577,7 +669,7 @@ pub struct State {
     base_cache: Arc<StdMutex<BaseCache>>,
     /// The [`evidence_globs`] registered with the client, so they are
     /// registered again only when they change.
-    evidence_watchers: Arc<Mutex<Vec<String>>>,
+    evidence_watchers: Arc<Mutex<Vec<WatchGlob>>>,
     /// Loads the repo; [`load`] but in tests.
     loader: Loader,
 }
@@ -1752,35 +1844,46 @@ mod tests {
     }
 
     #[test]
-    fn baseline_line_finds_the_key_under_a_commented_or_quoted_settings() {
+    fn settings_key_line_finds_the_key_under_a_commented_or_quoted_settings() {
         assert_eq!(
-            baseline_line("a: 1\nsettings:\n  baseline: x.json\n"),
+            settings_key_line("a: 1\nsettings:\n  baseline: x.json\n", "baseline"),
             Some(3)
         );
         assert_eq!(
-            baseline_line("a: 1\nsettings:  # project\n  baseline: x.json\n"),
+            settings_key_line(
+                "a: 1\nsettings:  # project\n  baseline: x.json\n",
+                "baseline"
+            ),
             Some(3),
             "trailing comment"
         );
         assert_eq!(
-            baseline_line("a: 1\n\"settings\":\n  \"baseline\": x.json\n"),
+            settings_key_line("a: 1\n\"settings\":\n  \"baseline\": x.json\n", "baseline"),
             Some(3),
             "quoted"
         );
         assert_eq!(
-            baseline_line("a: 1\n'settings':\n  'baseline': x.json\n"),
+            settings_key_line("a: 1\n'settings':\n  'baseline': x.json\n", "baseline"),
             Some(3),
             "single-quoted"
         );
         assert_eq!(
-            baseline_line("a: 1\nsettings: {baseline: x.json}\n"),
+            settings_key_line("a: 1\nsettings: {baseline: x.json}\n", "baseline"),
             Some(2),
             "flow style falls back to the settings line"
         );
         assert_eq!(
-            baseline_line("a: 1\nother:\n  baseline: x.json\n"),
+            settings_key_line("a: 1\nother:\n  baseline: x.json\n", "baseline"),
             None,
             "baseline under another block"
+        );
+        let text = "a: 1\nsettings:\n  baseline: x.json\n  results: [r/*.xml]\n  base: main\n";
+        assert_eq!(settings_key_line(text, "results"), Some(4));
+        assert_eq!(settings_key_line(text, "base"), Some(5));
+        assert_eq!(
+            settings_key_line("a: 1\nsettings: {results: [r/*.xml]}\n", "results"),
+            Some(2),
+            "flow style falls back to the settings line"
         );
     }
 
@@ -1814,7 +1917,7 @@ mod tests {
         let mut globs = globset::GlobSetBuilder::new();
         for glob in watcher_globs()
             .into_iter()
-            .chain(evidence_globs(&repo, None))
+            .chain(evidence_globs(&repo, None).iter().map(WatchGlob::plain))
         {
             globs.add(globset::Glob::new(&glob).unwrap());
         }
@@ -1849,7 +1952,7 @@ mod tests {
         let repo = LidRepo::discover(root).unwrap();
         let mut globs = globset::GlobSetBuilder::new();
         for glob in evidence_globs(&repo, None) {
-            globs.add(globset::Glob::new(&glob).unwrap());
+            globs.add(globset::Glob::new(&glob.plain()).unwrap());
         }
         let globs = globs.build().unwrap();
         for literal in [
@@ -1863,6 +1966,222 @@ mod tests {
         for other in ["app/s/page.feature", "world/case.txt", "a/x]y"] {
             assert!(!globs.is_match(other), "{other} matched a declared path");
         }
+    }
+
+    /// What [`load`] makes of the project at `root`.
+    #[allow(clippy::panic)]
+    fn loaded(root: &Path) -> (Box<LidRepo>, WorkspaceMap) {
+        let cache = StdMutex::new(BaseCache::default());
+        let Load::Loaded(repo, map, _) = load(root, &cache) else {
+            panic!("the project did not load");
+        };
+        (repo, map)
+    }
+
+    /// The `schema` diagnostics `load` publishes on `index.yaml` of the
+    /// project at `root`, as (0-based line, severity, message), in line
+    /// order.
+    fn index_schema_diagnostics(
+        root: &Path,
+    ) -> Vec<(
+        u32,
+        Option<tower_lsp::lsp_types::DiagnosticSeverity>,
+        String,
+    )> {
+        let (repo, map) = loaded(root);
+        let mut diags: Vec<_> = map
+            .get(&repo.root.join("docs/arrows/index.yaml"))
+            .into_iter()
+            .flatten()
+            .filter(|d| d.check == Some(CheckId::Schema))
+            .map(|d| {
+                let d = &d.diagnostic;
+                (d.range.start.line, d.severity, d.message.clone())
+            })
+            .collect();
+        diags.sort();
+        diags
+    }
+
+    fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn load_reports_unapplied_results_and_base_on_their_lines() {
+        let dir = project(&[(
+            "docs/arrows/index.yaml",
+            "schema_version: 2\narrows: {}\nsettings:\n  results: [missing/*.xml]\n  base: no-such-branch\n",
+        )]);
+        let diags = index_schema_diagnostics(dir.path());
+        let error = Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR);
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        let (line, severity, message) = &diags[0];
+        assert_eq!((*line, *severity), (3, error), "{diags:?}");
+        assert!(
+            message.starts_with(
+                "settings.results: no file matches the results pattern `missing/*.xml`; not applied, so its proven-coverage findings are not shown"
+            ),
+            "{message}"
+        );
+        let (line, severity, message) = &diags[1];
+        assert_eq!((*line, *severity), (4, error), "{diags:?}");
+        assert!(
+            message.starts_with("settings.base no-such-branch: "),
+            "{message}"
+        );
+        assert!(
+            message.contains("not applied, so its lost-links findings are not shown"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn unapplied_results_in_a_flow_mapping_are_reported_on_the_settings_line() {
+        let dir = project(&[(
+            "docs/arrows/index.yaml",
+            "schema_version: 2\narrows: {}\nsettings: {results: [missing/*.xml]}\n",
+        )]);
+        let diags = index_schema_diagnostics(dir.path());
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].0, 2, "{diags:?}");
+        assert!(diags[0].2.starts_with("settings.results: "), "{diags:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn results_that_lead_outside_the_project_are_reported_on_their_line() {
+        let outside = tempfile::tempdir().unwrap();
+        let report = outside.path().join("report.xml");
+        std::fs::write(&report, "<testsuite><testcase name=\"a\"/></testsuite>\n").unwrap();
+        let dir = project(&[(
+            "docs/arrows/index.yaml",
+            "schema_version: 2\narrows: {}\nsettings:\n  fail_on: error\n  results: [r/*.xml]\n",
+        )]);
+        std::fs::create_dir_all(dir.path().join("r")).unwrap();
+        std::os::unix::fs::symlink(&report, dir.path().join("r/a.xml")).unwrap();
+        let diags = index_schema_diagnostics(dir.path());
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].0, 4, "{diags:?}");
+        assert!(
+            diags[0]
+                .2
+                .starts_with("settings.results: r/a.xml leads outside the project"),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
+    fn a_baseline_cannot_hide_unapplied_results() {
+        // The baseline records every finding, the unapplied results among
+        // them.
+        let index = "schema_version: 2\narrows: {}\nsettings:\n  results: [missing/*.xml]\n  baseline: lid-baseline.json\n";
+        let dir = project(&[
+            ("docs/arrows/index.yaml", index),
+            ("tests/orphan.rs", "// @spec NOPE-001\n"),
+        ]);
+        let repo = LidRepo::discover(dir.path()).unwrap();
+        let mut findings = lid_core::settings::run_checks(&repo, None);
+        assert!(!findings.is_empty(), "the baseline would record nothing");
+        let message = "settings.results: no file matches the results pattern `missing/*.xml`; not applied, so its proven-coverage findings are not shown; `lidc check` fails on this";
+        findings.push(Finding {
+            check: CheckId::Schema,
+            severity: lid_core::checks::Severity::Error,
+            category: lid_core::checks::Category::Schema,
+            message: message.to_owned(),
+            location: Some(lid_core::checks::Location {
+                path: repo.root.join("docs/arrows/index.yaml"),
+                line: Some(4),
+            }),
+            spec: None,
+            remediation: None,
+            related: Vec::new(),
+        });
+        let baseline = lid_core::baseline::Baseline::from_findings(&findings, &repo.root);
+        std::fs::write(
+            dir.path().join("lid-baseline.json"),
+            baseline.to_json().unwrap(),
+        )
+        .unwrap();
+        let (_, map) = loaded(dir.path());
+        let shown: Vec<_> = map.values().flatten().collect();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].check, Some(CheckId::Schema), "{shown:?}");
+        assert_eq!(shown[0].diagnostic.range.start.line, 3, "{shown:?}");
+        // The baseline records this very finding, so it does match.
+        assert!(
+            shown[0].diagnostic.message.starts_with(message),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn settings_results_with_glob_metacharacters_are_watched_literally() {
+        // `lid-core` reads a path with none of `*?[{` as one file, and in a
+        // pattern the components before the first with one literally.
+        let (_dir, repo) = repo_with_settings(
+            "settings:\n  results: ['p}q/*.xml', './x}y.xml', 'r/./[ab].xml']\n",
+        );
+        let mut globs = globset::GlobSetBuilder::new();
+        for glob in evidence_globs(&repo, None) {
+            globs.add(globset::Glob::new(&glob.plain()).unwrap());
+        }
+        let globs = globs.build().unwrap();
+        for watched in ["p}q/t.xml", "x}y.xml", "r/a.xml", "r/b.xml"] {
+            assert!(globs.is_match(watched), "{watched} is not watched");
+        }
+        for other in ["pq/t.xml", "p}q/t.json", "r/c.xml"] {
+            assert!(!globs.is_match(other), "{other} is watched");
+        }
+    }
+
+    // Unix paths.
+    #[cfg(unix)]
+    #[test]
+    fn base_refs_under_a_directory_with_glob_metacharacters_are_watched_literally() {
+        let (_dir, repo) = repo_with_settings("settings:\n  base: main\n");
+        let git = GitDirs {
+            git_dir: PathBuf::from("/w[1]/{a}/.git"),
+            common_dir: PathBuf::from("/w[1]/{a}/.git"),
+        };
+        let plain: Vec<_> = evidence_globs(&repo, Some(&git))
+            .iter()
+            .map(|g| watcher(g, false).glob_pattern)
+            .collect();
+        let string = |s: &str| GlobPattern::String(s.to_owned());
+        assert_eq!(
+            plain,
+            [
+                string("/w[[]1]/[{]a[}]/.git/HEAD"),
+                string("/w[[]1]/[{]a[}]/.git/refs/**"),
+                string("/w[[]1]/[{]a[}]/.git/packed-refs"),
+            ]
+        );
+        // A relative pattern's base is a URI, not a glob: left as it is.
+        let relative: Vec<_> = evidence_globs(&repo, Some(&git))
+            .iter()
+            .map(|g| watcher(g, true).glob_pattern)
+            .collect();
+        let pattern = |base: &str, pattern: &str| {
+            GlobPattern::Relative(RelativePattern {
+                base_uri: OneOf::Right(Url::from_directory_path(base).unwrap()),
+                pattern: pattern.to_owned(),
+            })
+        };
+        assert_eq!(
+            relative,
+            [
+                pattern("/w[1]/{a}/.git", "HEAD"),
+                pattern("/w[1]/{a}/.git/refs", "**"),
+                pattern("/w[1]/{a}/.git", "packed-refs"),
+            ]
+        );
     }
 
     /// A server driven in process: what it sends the client arrives on the
@@ -2423,7 +2742,10 @@ mod tests {
             "settings:\n  results: [reports/*.xml, ./build/test-results/**/*.xml]\n  base: main\n",
         );
         assert_eq!(
-            evidence_globs(&repo, None),
+            evidence_globs(&repo, None)
+                .iter()
+                .map(WatchGlob::plain)
+                .collect::<Vec<_>>(),
             [
                 "**/reports/*.xml",
                 "**/build/test-results/**/*.xml",
@@ -2433,7 +2755,7 @@ mod tests {
             ]
         );
         let (_dir, repo) = repo_with_settings("");
-        assert_eq!(evidence_globs(&repo, None), Vec::<String>::new());
+        assert_eq!(evidence_globs(&repo, None), []);
     }
 
     // Unix paths.
@@ -2447,7 +2769,7 @@ mod tests {
         };
         let globs = evidence_globs(&repo, Some(&git));
         assert_eq!(
-            globs,
+            globs.iter().map(WatchGlob::plain).collect::<Vec<_>>(),
             [
                 "/repo/.git/worktrees/w/HEAD",
                 "/repo/.git/refs/**",
@@ -2474,11 +2796,18 @@ mod tests {
             ]
         );
         assert_eq!(
-            watcher("/repo/.git/HEAD", false).glob_pattern,
+            watcher(
+                &WatchGlob::Under {
+                    dir: PathBuf::from("/repo/.git"),
+                    pattern: "HEAD"
+                },
+                false
+            )
+            .glob_pattern,
             GlobPattern::String("/repo/.git/HEAD".to_owned())
         );
         assert_eq!(
-            watcher("**/reports/*.xml", true).glob_pattern,
+            watcher(&WatchGlob::Workspace("**/reports/*.xml".to_owned()), true).glob_pattern,
             GlobPattern::String("**/reports/*.xml".to_owned())
         );
     }
