@@ -162,6 +162,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- A baseline no longer renumbers the copies of a finding: `lidc check --json` and `lid_check` number the `-2`, `-3`, …
+  suffixes of finding IDs over every finding, before the baseline sets any aside, so a finding has the same ID with or
+  without the baseline. In a baselined run, a copy after a baselined one changes its ID once, to the one it has
+  without the baseline.
 - `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
   the wrong repository.
 - `install.sh` and `install.ps1` download and verify every requested binary before installing any, as documented,

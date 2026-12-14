@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use lid_core::baseline::Baseline;
 use lid_core::checks::CheckId;
@@ -47,7 +48,8 @@ pub struct CheckInput {
 
 #[derive(Debug, Serialize)]
 struct FindingSummary {
-    /// [`lid_core::baseline::finding_ids`]: stable across runs and line moves.
+    /// [`lid_core::baseline::finding_ids`], numbered over every finding before
+    /// the baseline split: stable across runs, line moves and baselines.
     id: String,
     check: String,
     severity: String,
@@ -130,7 +132,7 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
     let result_files = result_files(registry, &input.project_root, &patterns).await?;
     let root_path = repo.root.clone();
     let root = repo.root.to_string_lossy().into_owned();
-    let (mut findings, ran) = tokio::task::spawn_blocking(move || {
+    let (findings, ran) = tokio::task::spawn_blocking(move || {
         let requested = (!filter.is_empty()).then_some(filter);
         let ran = lid_core::settings::checks_that_ran(
             &repo,
@@ -156,9 +158,22 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
     .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
     .map_err(ErrorData::from)?;
 
+    let out = report(root, &root_path, findings, &ran, baseline);
+    serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
+}
+
+/// The `lid_check` output for `findings`, less what `baseline` records.
+fn report(
+    root: String,
+    root_path: &Path,
+    findings: Vec<lid_core::Finding>,
+    ran: &BTreeSet<CheckId>,
+    baseline: Option<(String, Baseline)>,
+) -> CheckOutput {
+    let mut reported = lid_core::baseline::with_ids(findings, root_path);
     let baseline = baseline.map(|(path, b)| {
-        let split = b.split(std::mem::take(&mut findings), &root_path, &ran);
-        findings = split.new;
+        let split = b.split_by(std::mem::take(&mut reported), |(_, f)| f, root_path, ran);
+        reported = split.new;
         BaselineOutput {
             path,
             baselined: split.baselined,
@@ -166,27 +181,23 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
         }
     });
 
-    let errors = findings
-        .iter()
-        .filter(|f| f.severity == lid_core::Severity::Error)
-        .count();
-    let warnings = findings
-        .iter()
-        .filter(|f| f.severity == lid_core::Severity::Warning)
-        .count();
-    let infos = findings
-        .iter()
-        .filter(|f| f.severity == lid_core::Severity::Info)
-        .count();
-    let total = findings.len();
+    let count = |severity: lid_core::Severity| {
+        reported
+            .iter()
+            .filter(|(_, f)| f.severity == severity)
+            .count()
+    };
+    let errors = count(lid_core::Severity::Error);
+    let warnings = count(lid_core::Severity::Warning);
+    let infos = count(lid_core::Severity::Info);
+    let total = reported.len();
 
-    let summaries = lid_core::baseline::finding_ids(&findings, &root_path)
+    let summaries = reported
         .into_iter()
-        .zip(findings)
-        .map(|(id, f)| summarize(id, f, &root_path))
+        .map(|(id, f)| summarize(id, f, root_path))
         .collect();
 
-    let out = CheckOutput {
+    CheckOutput {
         root,
         total,
         errors,
@@ -194,8 +205,7 @@ pub async fn lid_check(registry: &RepoRegistry, input: CheckInput) -> Result<Str
         infos,
         baseline,
         findings: summaries,
-    };
-    serde_json::to_string_pretty(&out).map_err(|e| ErrorData::internal_error(e.to_string(), None))
+    }
 }
 
 /// The `base` and `results` to use: the given ones, else the project's
@@ -262,7 +272,7 @@ fn error_chain(e: &dyn std::error::Error) -> String {
 }
 
 /// `f` with root-relative, `/`-separated paths.
-fn summarize(id: String, f: lid_core::Finding, root: &std::path::Path) -> FindingSummary {
+fn summarize(id: String, f: lid_core::Finding, root: &Path) -> FindingSummary {
     let f = f.relative_to(root);
     FindingSummary {
         id,
