@@ -13,12 +13,15 @@
 //!   arrow doc.
 //! * Every segment listed under `taxonomy.{cluster}` must exist as a
 //!   key in `arrows`.
+//! * Every link or arrow-doc reference discovery refused for leading
+//!   outside the project or to a hidden path is a warning (see
+//!   [`crate::repo::Skipped`]).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::LidRepo;
 use crate::model::{SegmentId, Status};
+use crate::{LidRepo, Skipped};
 
 use super::{Category, Check, CheckId, Finding, Location, Severity};
 
@@ -32,8 +35,46 @@ impl Check for SchemaCheck {
     fn run(&self, repo: &LidRepo) -> Vec<Finding> {
         let mut repaired = problem_findings(repo, |_| true);
         repaired.extend(index_findings(repo));
+        repaired.extend(skipped_findings(repo));
         repaired
     }
+}
+
+/// A warning for each artifact discovery refused to load. The message names
+/// only what the project holds (the link's project-relative path, or the
+/// reference as the arrow doc writes it), never the resolved target or its
+/// content.
+fn skipped_findings(repo: &LidRepo) -> Vec<Finding> {
+    let rel = |p: &std::path::Path| {
+        p.strip_prefix(&repo.root)
+            .unwrap_or(p)
+            .display()
+            .to_string()
+    };
+    let remediation =
+        || Some("copy the file into the project, or remove the link or reference".to_owned());
+    repo.skipped
+        .iter()
+        .map(|s| match s {
+            Skipped::Link { path } => warning_at(
+                format!(
+                    "`{}` leads outside the project or to a hidden path and was not loaded",
+                    rel(path)
+                ),
+                path,
+                remediation(),
+            ),
+            Skipped::Reference { arrow_doc, raw } => warning_at(
+                format!(
+                    "arrow `{}` lists `{}`, which leads outside the project or to a hidden path; it was not loaded",
+                    rel(arrow_doc),
+                    crate::parse::markdown::arrow_ref_path(raw).unwrap_or(raw.trim()),
+                ),
+                arrow_doc,
+                remediation(),
+            ),
+        })
+        .collect()
 }
 
 /// A finding for each of the loader's repairs whose key `keep` accepts.

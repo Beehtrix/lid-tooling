@@ -24,7 +24,7 @@ unusable [`settings`](project-layout.md#settings) entry. See
 
 | ID | Severity | What it verifies |
 |----|----------|------------------|
-| [`schema`](#schema) | error | Every segment named in `index.yaml` exists, and every `detail:` path is an arrow doc |
+| [`schema`](#schema) | error, warning | Every segment named in `index.yaml` exists, and every `detail:` path is an arrow doc |
 | [`dag`](#dag) | error | The `blocks` graph has no cycles |
 | [`reference-coherence`](#reference-coherence) | error | Every path under an arrow doc's `## References` exists |
 | [`implementing-artifacts`](#implementing-artifacts) | error | Every path in a spec file's `**Implementing artifacts**:` list exists |
@@ -98,9 +98,12 @@ Every segment named in `blocks`, `blockedBy`, `children`, `parent`, `merged_into
 `merged_into` (error). `merged_into` on a segment that is not `MERGED` is a warning. A missing or unknown
 `status` loads as `UNMAPPED`, and a `taxonomy` cluster that is neither a list of segment names nor `standalone` is
 ignored; each is reported here (error) instead of stopping the load, as is a `settings` entry
-that cannot be used.
+that cannot be used. A symlink with a visible name that leads outside the project or to a hidden path, and an
+arrow doc's `### HLD`, `### LLD` or `### EARS` reference that does, are not loaded; each is a warning here that
+names the link, or the reference as written, and never what it leads to.
 
-**Fix:** correct the segment name, path, status or cluster, or add the missing segment.
+**Fix:** correct the segment name, path, status or cluster, or add the missing segment. For a link or reference
+that was not loaded, copy the file into the project, or remove the link or reference.
 
 #### Entries the loader repaired
 
@@ -127,7 +130,8 @@ segments in it.
 ### `reference-coherence`
 
 Every path listed under an arrow doc's `## References`, as `###` bullets (`### HLD`, `### LLD`, `### EARS`, `### Tests`,
-`### Code`) or as rows of a references table, must exist. For `path.md §Section`, only the path is checked.
+`### Code`) or as rows of a references table, must exist. For `path.md §Section`, only the path is checked. An HLD, LLD or
+EARS path that discovery refuses is not checked here, so its existence is never probed; [`schema`](#schema) reports it.
 
 **Fix:** correct the path, or remove its bullet or table entry if the file is gone.
 

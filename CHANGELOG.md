@@ -80,6 +80,15 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Changed
 
+- Discovery now reports what it refuses to load instead of dropping it silently: a visible-named symlink that
+  leads outside the project or to a hidden path, and an arrow doc's `### HLD`, `### LLD` or `### EARS` reference
+  that leaves the project (`../shared/x-specs.md`), are each a `schema` warning in `lidc check`, `lid_check` and
+  the editor. The warning names the link or the reference as written, never its target or content, and
+  `reference-coherence` no longer checks whether such a reference exists, so neither reveals what is outside the
+  project. Plain hidden files and directories are still skipped without a word.
+- lid-core: `LidRepo` has a new public field, `skipped: Vec<Skipped>`, listing those links and references, and
+  `lid_core::Skipped` is a new public enum. Code that builds a `LidRepo` with a struct literal must add the field
+  (`skipped: Vec::new()`).
 - `lid-lsp` answers references, rename and code-action requests, which read every file citing a spec, on a blocking
   thread, so on a large project they no longer hold up the async workers serving other requests.
 - A `settings.baseline` that `lid-lsp` cannot read is reported as a `schema` error on the `baseline:` line of
