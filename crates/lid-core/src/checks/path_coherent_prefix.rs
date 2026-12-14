@@ -202,6 +202,7 @@ mod tests {
             .collect();
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),

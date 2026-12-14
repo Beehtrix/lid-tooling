@@ -71,6 +71,7 @@ mod tests {
         let root = PathBuf::from("/fake/root");
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             specs: vec![SpecFile {
                 path: root.join("docs/intent/auth/auth-specs.md"),
                 specs: statuses

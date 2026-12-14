@@ -165,6 +165,7 @@ mod tests {
     fn empty_repo() -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: PathBuf::from("/repo"),
             index: ArrowIndex {
                 problems: Vec::new(),

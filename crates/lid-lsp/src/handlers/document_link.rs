@@ -86,6 +86,7 @@ mod tests {
     fn repo_at(root: &Path) -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root.to_path_buf(),
             index: ArrowIndex {
                 problems: Vec::new(),

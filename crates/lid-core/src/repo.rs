@@ -45,6 +45,22 @@ pub enum Layout {
     Flat,
 }
 
+/// An artifact discovery refused to load because it leads outside the
+/// project or to a hidden path. The `schema` check reports each one as a
+/// warning. Neither variant holds the resolved target: what was refused is
+/// named only by what the project itself contains.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Skipped {
+    /// A visible-named symlink inside the project, found by a walk or as the
+    /// root HLD, whose target is outside the project or hidden. `path` is
+    /// the link's own absolute path under the root.
+    Link { path: PathBuf },
+    /// An `### HLD`, `### LLD` or `### EARS` reference in the arrow doc at
+    /// `arrow_doc` that leaves the project or leads to a hidden path. `raw`
+    /// is the bullet as written.
+    Reference { arrow_doc: PathBuf, raw: String },
+}
+
 impl Layout {
     /// The layout of `schema_version`, if it is supported.
     #[must_use]
@@ -76,6 +92,9 @@ pub struct LidRepo {
     /// a design doc. `None` when the file does not exist. Kept apart from
     /// `llds` so the per-node design-doc checks do not apply to it.
     pub root_hld: Option<LldDoc>,
+    /// Links and references discovery refused to load, sorted and without
+    /// duplicates. See [`Skipped`].
+    pub skipped: Vec<Skipped>,
 }
 
 impl LidRepo {
@@ -182,6 +201,7 @@ impl LidRepo {
             citations,
             decision_docs,
             root_hld,
+            skipped: Vec::new(),
         })
     }
 }
@@ -1208,6 +1228,7 @@ arrows:
                 citations: vec![],
                 decision_docs: vec![],
                 root_hld: None,
+                skipped: Vec::new(),
             }
         }
 

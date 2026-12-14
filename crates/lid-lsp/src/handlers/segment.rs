@@ -217,6 +217,7 @@ arrows:
         };
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: PathBuf::from("/r"),
             index: ArrowIndex {
                 problems: Vec::new(),

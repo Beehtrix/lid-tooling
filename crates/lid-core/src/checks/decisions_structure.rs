@@ -127,6 +127,7 @@ mod tests {
     fn make_repo(decision_docs: Vec<DecisionDoc>, citations: Vec<SpecCitation>) -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: PathBuf::from("/fake/root"),
             index: ArrowIndex {
                 problems: Vec::new(),
