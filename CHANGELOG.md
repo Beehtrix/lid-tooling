@@ -162,6 +162,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- An `index.yaml` with `schema_version` that lists its segments under `segments:` instead of `arrows:` no longer
+  loads silently as a project with no segments: the `schema` check reports it as an error.
 - In a schema-1 project, `lidc impact` and `lid_impact` report every segment whose arrow doc lists a changed specs file
   or design doc, and their dependents, instead of only the first segment in ID order. A code file citing a spec in such
   a file touches all of those segments too.

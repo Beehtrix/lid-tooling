@@ -472,6 +472,24 @@ mod tests {
     }
 
     #[test]
+    fn segments_in_place_of_arrows_is_one_schema_error() {
+        let mut repo = repo_with(BTreeMap::new(), BTreeMap::new(), &[]);
+        repo.index = crate::parse::yaml::load_from_str(
+            "schema_version: 2\nsegments:\n  auth: {status: OK, detail: auth.md}\n",
+            &PathBuf::from("<inline>"),
+        )
+        .unwrap();
+        let f = SchemaCheck.run(&repo);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].severity, Severity::Error);
+        assert!(f[0].message.contains("not `segments:`"), "{f:?}");
+        assert_eq!(
+            f[0].remediation.as_deref(),
+            Some("fix `segments` in docs/arrows/index.yaml")
+        );
+    }
+
+    #[test]
     fn check_id_is_schema() {
         assert_eq!(SchemaCheck.id(), CheckId::Schema);
     }

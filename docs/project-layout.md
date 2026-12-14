@@ -124,7 +124,9 @@ Some entries are repaired instead, so the rest of the project still loads, and e
 
 - a segment with no `status`, or a status that is not one of the nine below, is read as `UNMAPPED`;
 - a taxonomy cluster whose value is neither a list of segment IDs nor `standalone` is dropped, and so is a
-  `standalone` cluster whose name is not a valid segment ID. An empty cluster (`core:`) is an empty list.
+  `standalone` cluster whose name is not a valid segment ID. An empty cluster (`core:`) is an empty list;
+- a `segments:` map in place of `arrows:`, or beside an empty `arrows:` (with `schema_version` set), is ignored,
+  so the project loads with no segments.
 
 ### Settings
 

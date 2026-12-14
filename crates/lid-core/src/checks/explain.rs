@@ -54,8 +54,9 @@ impl CheckId {
 `arrows`, and every `detail:` path must point at an arrow doc under `docs/arrows/`. A `MERGED` segment needs a \
 `merged_into` (error). `merged_into` on a segment that is not `MERGED` is a warning. A missing or unknown \
 `status` loads as `UNMAPPED`, and a `taxonomy` cluster that is neither a list of segment names nor `standalone` is \
-ignored; each is reported here (error) instead of stopping the load, as is a `settings` entry \
-that cannot be used. A symlink with a visible name that leads outside the project or to a hidden path, and an \
+ignored; each is reported here (error) instead of stopping the load, as are a `settings` entry \
+that cannot be used and a `segments:` map written in place of `arrows:`. \
+A symlink with a visible name that leads outside the project or to a hidden path, and an \
 arrow doc's `### HLD`, `### LLD` or `### EARS` reference that does, are not loaded; each is a warning here that \
 names the link, or the reference as written, and never what it leads to.\n\n\
 **Fix:** correct the segment name, path, status or cluster, or add the missing segment. For a link or reference \
