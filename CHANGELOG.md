@@ -165,6 +165,10 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- The IntelliJ real-IDE suite (`e2e/run-ui-tests.sh`) waits for the IDE to exit before it deletes the project copy.
+  IntelliJ writes the project's `.idea` while it shuts down, so deleting at once could fail with "Directory not
+  empty" and turn a passing suite into a failed job. An IDE still running after `UI_IDE_EXIT_TIMEOUT` seconds
+  (default 30) is killed, and a copy or log that cannot be removed is reported without changing the exit status.
 - `lid-lsp` watches the files of a `settings.results` entry whose literal part holds a `}` (`out}/*.xml`), the files
   of one with `.` components (`r/./*.xml`), and the git refs of `settings.base` in a directory whose name holds `[`,
   `{` or `}`, as it watches the paths arrow docs declare: it no longer registers a watcher glob that matches nothing
