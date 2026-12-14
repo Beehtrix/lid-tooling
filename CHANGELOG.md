@@ -354,6 +354,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   or dropped.
 - lid-lsp no longer reloads the project when a JSON file it does not read changes (build output, hidden editor
   settings).
+- `lid-lsp` no longer reloads when a build or a package install writes code under an ignored directory (`target/`,
+  `node_modules/`).
 - VS Code and IntelliJ now open JSON files with lid-lsp, so `"spec_ids"` entries in eval files get hover, go to
   definition, diagnostics, the add-spec quick fix and highlighting.
 - Intent Navigator: the graph re-fits when the panel is resized until you pan or zoom (Orca sized its panel after

@@ -79,7 +79,9 @@ one loaded snapshot of the project.
 (`index.yaml`, `stamps.yaml`), YAML eval cases under an `evals` directory, `**/*.json`, and every extension `lid-core`
 counts as code (`CODE_EXTENSIONS` in `crates/lid-core/src/parse/source.rs`). With `settings.results` or `settings.base` it
 also watches the JUnit files and the git refs they read, and it keeps the base project by commit, so a reload that
-has not moved the base skips `git archive`. Bursts of changes are debounced: the reload runs 300 ms after the last one. Each reload
+has not moved the base skips `git archive`. A batch of changes made up only of JSON and code files the citation scan
+skips (ignored, hidden, in a nested project or outside the project, such as build output under `target/`), other than the baseline, reloads
+nothing; any other file always reloads. Bursts of changes are debounced: the reload runs 300 ms after the last one. Each reload
 runs the project's checks (`settings.checks`, else all but the opt-in ones), sets aside what `settings.baseline` records, and publishes the findings per file, for open and closed files alike. A finding that involves a second
 place, such as the first definition of a duplicated spec ID, carries it as the diagnostic's related information. Open
 buffers are also checked as you type, for unknown citations, uncovered specs and out-of-date markers. A reload that has

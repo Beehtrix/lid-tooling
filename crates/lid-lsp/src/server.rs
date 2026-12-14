@@ -338,18 +338,40 @@ async fn buffer_diagnostics_async(
     }
 }
 
-/// Whether `uri` is a JSON file a load of `repo` does not read: not its
-/// baseline, and not one the citation scan reads. Blocking.
-fn is_unread_json(repo: &LidRepo, uri: &Url) -> bool {
-    let Some(path) = canonical_path(uri) else {
+/// Whether `uri` is a file a load of `repo` does not read: JSON or code,
+/// not its baseline, and not one the citation scan reads. Every other kind
+/// of file (Markdown, YAML, `settings.results`, git refs) counts as read,
+/// wherever it is. Blocking.
+fn is_unread(repo: &LidRepo, uri: &Url) -> bool {
+    let Ok(path) = uri.to_file_path() else {
         return false;
     };
-    lid_core::parse::source::is_json(&path)
+    let path = canonical_through_ancestor(&path);
+    (lid_core::parse::source::is_json(&path) || has_code_extension(&path))
         && repo
             .settings()
             .baseline
             .is_none_or(|b| repo.root.join(b) != path)
         && !lid_core::parse::source::would_scan(&repo.root, &path)
+}
+
+/// `path` with its deepest existing ancestor canonicalized, so a file in a
+/// deleted folder, named through a symlink, still lies under the root.
+fn canonical_through_ancestor(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|dir| {
+            let canonical = std::fs::canonicalize(dir).ok()?;
+            let rest = path.strip_prefix(dir).ok()?;
+            Some(canonical.join(rest))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Whether `path` has an extension `lid-core` counts as code.
+fn has_code_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| lid_core::parse::source::CODE_EXTENSIONS.contains(&e))
 }
 
 fn is_spec_buffer(uri: &Url) -> bool {
@@ -1414,12 +1436,13 @@ impl LanguageServer for LidServer {
             .filter_map(|e| e.uri.to_file_path().ok())
             .collect();
         tracing::debug!(?paths, "did_change_watched_files");
-        // `**/*.json` is watched for the baseline, so most JSON events
-        // (build output, editor settings) are of files no load reads.
+        // JSON and code are watched everywhere, so build output and
+        // dependencies (`target/`, `node_modules/`) send events for files
+        // no load reads.
         if let Some(repo) = self.repo.read().await.clone() {
             let uris: Vec<Url> = params.changes.into_iter().map(|e| e.uri).collect();
             let unread = tokio::task::spawn_blocking(move || {
-                !uris.is_empty() && uris.iter().all(|uri| is_unread_json(&repo, uri))
+                !uris.is_empty() && uris.iter().all(|uri| is_unread(&repo, uri))
             })
             .await;
             if unread.unwrap_or(false) {
@@ -2887,38 +2910,94 @@ mod tests {
 
     const UNKNOWN_CITATION: &str = "// @spec NOPE-001\n";
 
+    /// Only JSON and code the citation scan skips are dropped; the
+    /// baseline, `settings.results`, git refs and every other kind of file
+    /// reload, wherever they are.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_json_change_the_project_does_not_read_schedules_no_reload() {
+    async fn a_change_the_project_does_not_read_schedules_no_reload() {
         use tower_lsp::lsp_types::{DidChangeWatchedFilesParams, FileChangeType, FileEvent};
         let h = Harness::start().await;
         let root = h.repo.root.clone();
         // `.gitignore` applies only inside a git repository.
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
         let mut repo = h.repo.clone();
         repo.index.settings.baseline = Some("lid-baseline.json".into());
+        repo.index.settings.results = vec!["target/surefire/*.xml".into()];
         h.state.store_repo(repo).await;
-        let changed = |rel: &str| DidChangeWatchedFilesParams {
-            changes: vec![FileEvent {
-                uri: Url::from_file_path(root.join(rel)).unwrap(),
-                typ: FileChangeType::CHANGED,
-            }],
+        let event = |path: PathBuf| FileEvent {
+            uri: Url::from_file_path(path).unwrap(),
+            typ: FileChangeType::CHANGED,
+        };
+        let batch = |paths: Vec<PathBuf>| DidChangeWatchedFilesParams {
+            changes: paths.into_iter().map(event).collect(),
         };
         let server = h.server();
-        for rel in [".vscode/settings.json", "target/debug/.fingerprint/x.json"] {
+        let unread = [
+            vec![root.join(".vscode/settings.json")],
+            vec![root.join("target/debug/.fingerprint/x.json")],
+            vec![root.join("target/debug/build/x/out/gen.rs")],
+            vec![root.join("target/gen.ts")],
+            vec![root.join(".hidden/x.py")],
+            vec![elsewhere.path().join("gen.rs")],
+            vec![root.join("target/a.rs"), root.join("target/b.json")],
+        ];
+        for paths in unread {
             let before = h.state.reload_gen.load(Ordering::SeqCst);
-            server.did_change_watched_files(changed(rel)).await;
-            assert_eq!(h.state.reload_gen.load(Ordering::SeqCst), before, "{rel}");
+            server.did_change_watched_files(batch(paths.clone())).await;
+            assert_eq!(
+                h.state.reload_gen.load(Ordering::SeqCst),
+                before,
+                "{paths:?}"
+            );
         }
-        for rel in ["lid-baseline.json", "evals/a.json", "src/x.rs"] {
+        let read = [
+            vec![root.join("lid-baseline.json")],
+            vec![root.join("evals/a.json")],
+            vec![root.join("src/x.rs")],
+            vec![root.join("target/surefire/report.xml")],
+            vec![root.join(".git/HEAD")],
+            vec![root.join(".git/refs/heads/main")],
+            vec![elsewhere.path().join(".git/refs/heads/main")],
+            vec![elsewhere.path().join("packed-refs")],
+            vec![root.join("target/gen.rs"), root.join("src/x.rs")],
+        ];
+        for paths in read {
             let before = h.state.reload_gen.load(Ordering::SeqCst);
-            server.did_change_watched_files(changed(rel)).await;
+            server.did_change_watched_files(batch(paths.clone())).await;
             assert_eq!(
                 h.state.reload_gen.load(Ordering::SeqCst),
                 before + 1,
-                "{rel}"
+                "{paths:?}"
             );
         }
+    }
+
+    /// A file in a deleted folder, named through a symlink to the
+    /// workspace, still lies under the root, so its deletion reloads.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_deleted_folder_named_through_a_symlink_reloads() {
+        use tower_lsp::lsp_types::{DidChangeWatchedFilesParams, FileChangeType, FileEvent};
+        let h = Harness::start().await;
+        let root = h.repo.root.clone();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        h.state.store_repo(h.repo.clone()).await;
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = elsewhere.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let before = h.state.reload_gen.load(Ordering::SeqCst);
+        h.server()
+            .did_change_watched_files(DidChangeWatchedFilesParams {
+                changes: vec![FileEvent {
+                    uri: Url::from_file_path(link.join("src/gone/x.rs")).unwrap(),
+                    typ: FileChangeType::DELETED,
+                }],
+            })
+            .await;
+        assert_eq!(h.state.reload_gen.load(Ordering::SeqCst), before + 1);
     }
 
     /// A baseline that is slow to read (here a FIFO no one writes to yet)
