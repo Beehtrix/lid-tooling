@@ -115,8 +115,11 @@ fn file_prefixes(declared: Option<&str>, path: &Path) -> Vec<String> {
 
 /// Why `line`, which [`SPEC_LINE_RE`] rejected, is still meant as a spec,
 /// or `None` when it is not (see [`meant_as_spec_id`]; `prefixes` are the
-/// file's). The branches run in precedence order: the first reason that
-/// applies is the one reported.
+/// file's). An unbolded label is matched only in upper case, right after
+/// the marker and followed by `: ` and text, and then any such label meant
+/// as an ID is reported, acronyms included (`- [ ] UTF-8: …`): the author
+/// rewords it to keep it ordinary text. The branches run in precedence
+/// order: the first reason that applies is the one reported.
 fn classify_near_miss(line: &str, prefixes: &[String]) -> Option<MalformedSpecReason> {
     use MalformedSpecReason as R;
     let Some(caps) = SPEC_SHAPED_RE.captures(line) else {
@@ -1876,6 +1879,43 @@ some prose
             near_miss("- [x] **CORE-040**  :x"),
             vec![(2, R::NoColonAfterId)]
         );
+    }
+
+    // An unbolded upper-case label with a digit is read as a meant spec ID
+    // even when it is an ordinary acronym: the rule is "never dropped
+    // silently", and the author rewords the line instead (#213).
+    #[test]
+    fn unbolded_upper_case_labels_with_a_digit_are_reported() {
+        use MalformedSpecReason as R;
+        assert_eq!(
+            near_miss("- [ ] UTF-8: check encoding"),
+            vec![(2, R::IdNotBold { id: "UTF-8".into() })]
+        );
+        assert_eq!(
+            near_miss("- [x] ISO-8601: dates"),
+            vec![(
+                2,
+                R::IdNotBold {
+                    id: "ISO-8601".into()
+                }
+            )]
+        );
+        assert_eq!(
+            near_miss("- [D] SHA-256: hashes"),
+            vec![(
+                2,
+                R::IdNotBold {
+                    id: "SHA-256".into()
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn reworded_task_items_are_ordinary_text() {
+        for line in ["- [ ] Check UTF-8: encoding", "- [ ] UTF-8 check"] {
+            assert_eq!(near_miss(line), vec![], "{line}");
+        }
     }
 
     #[test]
