@@ -93,7 +93,9 @@ enum Reload {
     Superseded,
     /// Nothing to load: the repo root is not known yet.
     Skipped,
-    /// The load task panicked; the previous snapshot is kept.
+    /// The load task panicked. The previous snapshot still serves the
+    /// editor features and its published findings stay, but `lid/graph`
+    /// answers the load error until a load succeeds.
     Panicked,
 }
 
@@ -797,7 +799,11 @@ impl State {
                 if !current() {
                     return Reload::Superseded;
                 }
-                self.send_summary(check_summary::internal_error()).await;
+                // A failed load, like `Load::Failed`: the snapshot may be
+                // behind an edit just written, so lid/graph must not draw it.
+                let summary = check_summary::internal_error();
+                *self.last_load_error.lock().await = summary.message.clone();
+                self.send_summary(summary).await;
                 return Reload::Panicked;
             }
         };
@@ -912,8 +918,8 @@ impl State {
         };
         if reload == Reload::Panicked {
             // The edit is on disk, so an error would misreport it; the cached
-            // snapshot is behind it. Have the client read the graph again,
-            // which the next reload will bring up to date.
+            // snapshot is behind it. Have the client read the graph again: it
+            // gets the load error until the next reload succeeds.
             self.send_graph_changed().await;
             return Ok(serde_json::json!({
                 "message": message,
@@ -1965,7 +1971,7 @@ mod tests {
         /// The first summary was a good one, so only the reload's own
         /// summary can report the load error.
         #[tokio::test]
-        async fn a_reload_that_panics_after_a_good_load_sends_a_load_error_and_keeps_the_graph() {
+        async fn a_reload_that_panics_after_a_good_load_sends_a_load_error_and_blocks_lid_graph() {
             let dir = tempfile::tempdir().unwrap();
             let arrows = dir.path().join("docs/arrows");
             std::fs::create_dir_all(&arrows).unwrap();
@@ -1997,9 +2003,35 @@ mod tests {
             let summary = h.next("lid/checkSummary").await;
             assert_eq!(summary["params"]["status"], "loadError", "{summary}");
 
-            // The previous snapshot is kept: lid/graph still answers.
+            h.next("lid/graphChanged").await;
+
+            // The snapshot is behind the edit, so lid/graph answers the load
+            // error rather than draw a graph without it.
             let graph = h.service.inner().graph(GraphParams { root: None }).await;
-            assert!(graph.is_ok(), "{graph:?}");
+            let error = graph.unwrap_err();
+            assert_eq!(
+                Some(&*error.message),
+                check_summary::internal_error().message.as_deref()
+            );
+
+            // The next good reload clears the error and brings the edit in.
+            RELOAD_PANICS.store(false, Ordering::SeqCst);
+            let index = Url::from_file_path(arrows.join("index.yaml")).unwrap();
+            h.call(
+                Request::build("textDocument/didSave")
+                    .params(json!({"textDocument": {"uri": index}}))
+                    .finish(),
+            )
+            .await;
+            h.next("lid/graphChanged").await;
+            let graph = h
+                .service
+                .inner()
+                .graph(GraphParams { root: None })
+                .await
+                .unwrap();
+            let auth = graph.nodes.iter().find(|n| n.id == "auth").unwrap();
+            assert_eq!(auth.status, "AUDITED", "{graph:?}");
         }
 
         /// References and rename read the citing files on a blocking

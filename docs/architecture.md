@@ -97,7 +97,7 @@ advertises `capabilities.experimental.lidNavigator.version = 1`.
 
 | Message | Direction | Purpose |
 |---------|-----------|---------|
-| `lid/graph` | request, client → server | Returns the graph: nodes with status, spec counts and files; `blocks` and `child` edges; clusters |
+| `lid/graph` | request, client → server | Returns the graph: nodes with status, spec counts and files; `blocks` and `child` edges; clusters. While the last load failed, or panicked inside the server, it answers that load error (an internal error) instead of a graph, until a load succeeds; it does not retry discovery |
 | `workspace/executeCommand` | request, client → server | One of `lid.navigator.addSegment`, `updateSegment`, `removeConnection`, `addSpec`, `setSpecStatus`, each taking one object argument and returning `{ message }`, plus a `warning` when the edit was written but reloading the project after it failed (the client is still sent `lid/graphChanged`) |
 | `lid/graphChanged` | notification, server → client | Sent after every reload; the client asks for the graph again |
 | `lid/checkSummary` | notification, server → client | The counts of errors, warnings and infos, per file and in total, for a status bar. Sent only when the client passes `initializationOptions.checkSummary: true`, and only when the counts change. The counts are those of the last load, so `staleness` warnings from unsaved edits show in the diagnostics before they do here. A load that fails inside the server itself is a `loadError` whose message points at the log |
