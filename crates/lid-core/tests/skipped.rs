@@ -357,7 +357,7 @@ fn a_symlinked_walk_root_is_one_warning() {
         w.message,
         "`docs/intent` leads outside the project or to a hidden path and was not loaded"
     );
-    assert!(repo.specs.is_empty());
+    assert_eq!(repo.specs, Vec::new());
 }
 
 /// Every finding's text, for comparing two runs that differ only outside.
