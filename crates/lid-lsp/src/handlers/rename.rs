@@ -225,6 +225,7 @@ mod tests {
 
         let repo = LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root.clone(),
             index: ArrowIndex {
                 problems: Vec::new(),
@@ -419,6 +420,7 @@ mod tests {
         fs::write(&spec_path, spec).unwrap();
         let repo = LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root.clone(),
             index: ArrowIndex {
                 problems: Vec::new(),

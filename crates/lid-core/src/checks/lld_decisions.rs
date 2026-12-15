@@ -155,6 +155,7 @@ mod tests {
     ) -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: PathBuf::from("/fake/root"),
             index: ArrowIndex {
                 problems: Vec::new(),

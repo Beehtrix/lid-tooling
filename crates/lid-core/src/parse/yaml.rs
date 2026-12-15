@@ -169,7 +169,9 @@ fn invalid_segment_id(key: &Value, segment: &Value) -> Option<String> {
 /// - any other taxonomy value that is not a list of names is dropped;
 /// - a segment's unknown or missing `status` is read as `UNMAPPED`;
 /// - an unknown or wrong-shaped `settings` entry is dropped (the rules are
-///   [`crate::model::arrow::settings_from_value`], shared with the data).
+///   [`crate::model::arrow::settings_from_value`], shared with the data);
+/// - a non-null root `segments:` with no or a null `arrows:` (another tool's
+///   layout) is ignored, so the project loads with no segments.
 ///
 /// Taxonomy is organisational only, and one bad status should not hide every
 /// other segment's findings.
@@ -178,6 +180,17 @@ fn repair(value: &mut Value) -> Vec<IndexProblem> {
     let Some(root) = value.as_mapping_mut() else {
         return problems;
     };
+    if root.get("segments").is_some_and(|v| !v.is_null())
+        && root.get("arrows").is_none_or(Value::is_null)
+    {
+        problems.push(IndexProblem {
+            key: "segments".to_owned(),
+            message: "LID lists segments under `arrows:`, not `segments:`; the `segments:` \
+                      entries were ignored"
+                .to_owned(),
+            line: None,
+        });
+    }
     if let Some(Value::Mapping(taxonomy)) = root.get_mut("taxonomy") {
         let mut drop = Vec::new();
         for (cluster, members) in taxonomy.iter_mut() {
@@ -549,6 +562,62 @@ arrows: {}
     fn a_null_schema_version_says_how_lid_indexes_start() {
         let msg = shape_error("schema_version:\narrows: {}\n");
         assert!(msg.contains("starts with `schema_version: 2`"), "{msg}");
+    }
+
+    #[test]
+    fn a_segments_key_beside_schema_version_is_reported() {
+        let idx =
+            parse("schema_version: 2\nsegments:\n  auth: {status: OK, detail: auth.md}\n").unwrap();
+        assert!(idx.arrows.is_empty());
+        assert_eq!(
+            idx.problems,
+            [IndexProblem {
+                key: "segments".to_owned(),
+                message: "LID lists segments under `arrows:`, not `segments:`; the \
+                          `segments:` entries were ignored"
+                    .to_owned(),
+                line: Some(2),
+            }]
+        );
+        let idx = parse("schema_version: 2\nsegments:\n  - id: auth\n").unwrap();
+        let keys: Vec<&str> = idx.problems.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["segments"]);
+    }
+
+    #[test]
+    fn a_segments_key_beside_a_null_arrows_is_reported() {
+        // `arrows: ~` is refused by the typed parse; a bare `arrows:` loads as empty.
+        let idx =
+            parse("schema_version: 2\narrows:\nsegments:\n  auth: {status: OK, detail: auth.md}\n")
+                .unwrap();
+        let keys: Vec<&str> = idx.problems.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["segments"]);
+        let idx = parse("schema_version: 2\narrows:\nsegments:\n").unwrap();
+        assert_eq!(idx.problems, []);
+        let idx = parse(
+            "schema_version: 2\narrows:\n  auth: {status: OK, detail: auth.md}\nsegments:\n  b: {}\n",
+        )
+        .unwrap();
+        assert_eq!(idx.problems, []);
+    }
+
+    #[test]
+    fn a_segments_key_beside_arrows_or_null_is_not_reported() {
+        let idx = parse("schema_version: 2\narrows: {}\nsegments: {}\n").unwrap();
+        assert_eq!(idx.problems, []);
+        let idx = parse("schema_version: 2\nsegments:\n").unwrap();
+        assert_eq!(idx.problems, []);
+    }
+
+    #[test]
+    fn the_segments_repair_does_not_quote_the_index() {
+        let idx = parse("schema_version: 2\nsegments:\n  secret-value: {detail: x.md}\n").unwrap();
+        assert_eq!(idx.problems.len(), 1);
+        assert!(
+            !idx.problems[0].message.contains("secret-value"),
+            "{:?}",
+            idx.problems
+        );
     }
 
     #[test]

@@ -111,6 +111,7 @@ mod tests {
     fn repo(citations: Vec<SpecCitation>) -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root(),
             index: ArrowIndex {
                 problems: Vec::new(),

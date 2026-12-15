@@ -35,5 +35,5 @@ pub use error::{LidError, Result};
 pub use model::{
     ArrowIndex, DecisionDoc, DecisionScope, GitSha, Segment, SegmentId, SpecId, Status, Unmapped,
 };
-pub use repo::LidRepo;
+pub use repo::{LidRepo, Skipped};
 pub use store::{DocStore, Document};

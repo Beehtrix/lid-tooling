@@ -195,6 +195,7 @@ mod tests {
         let root = PathBuf::from("/repo");
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root.clone(),
             index: ArrowIndex {
                 problems: Vec::new(),
@@ -381,6 +382,7 @@ mod tests {
             .collect();
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root: root.clone(),
             index: ArrowIndex {
                 problems: Vec::new(),

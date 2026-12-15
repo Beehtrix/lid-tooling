@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use lid_conformance::generate::{POOL, arb_project, write_project};
+use lid_conformance::generate::{POOL, arb_layout, arb_project, write_project, write_project_in};
 use lid_conformance::model::Model;
 use lid_conformance::surfaces::{cli, mcp::Mcp};
 use proptest::prelude::*;
@@ -115,10 +115,10 @@ proptest! {
 
     // @spec CLI-016, MCP-062
     #[test]
-    fn impact_matches_lid_impact(project in arb_project(), transitive in any::<bool>()) {
+    fn impact_matches_lid_impact(project in arb_project(), layout in arb_layout(), transitive in any::<bool>()) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        write_project(root, &project);
+        write_project_in(root, &project, layout);
         let mut files = Model::all_files(root);
         files.push("no/such/file.rs".to_owned());
         let mut m = Mcp::start();

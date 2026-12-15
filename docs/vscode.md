@@ -80,7 +80,7 @@ If no server is found, the extension says "Set `lid.serverPath` or install `lid-
 `lid-lsp` loads the project when it starts, before any file is opened, and reloads it:
 
 - when you save a file;
-- when a watched file changes on disk, for example after `git checkout` or an edit by an agent. The watched files are `*.md`, the YAML files under `docs/arrows/`, YAML eval cases under an `evals` directory, `*.json`, and code files with any extension `lidc` counts as code.
+- when a watched file changes on disk, for example after `git checkout` or an edit by an agent. The watched files are `*.md`, the YAML files under `docs/arrows/`, YAML eval cases under an `evals` directory, `*.json`, and code files with any extension `lidc` counts as code. A JSON or code file that `lidc` does not scan (one an ignore file or a hidden folder excludes, such as build output under `target/` or `node_modules/`, one in a nested LID project, or one outside the project) does not trigger a reload, unless it is the configured baseline.
 
 Changes on disk to other file types show up at the next save or other reload. **LID: Restart LID Server** forces one.
 

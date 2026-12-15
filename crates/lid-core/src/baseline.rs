@@ -49,11 +49,11 @@ pub struct BaselineEntry {
     pub count: usize,
 }
 
-/// Findings split by a baseline.
+/// Findings, or items that each carry one, split by a baseline.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Split {
+pub struct Split<T = Finding> {
     /// Findings the baseline does not cover, in their original order.
-    pub new: Vec<Finding>,
+    pub new: Vec<T>,
     /// How many findings the baseline covered.
     pub baselined: usize,
     /// How many recorded findings of the checks that ran no longer occur:
@@ -144,6 +144,10 @@ pub fn finding_id(f: &Finding, root: &Path) -> String {
 
 /// [`finding_id`] for each of `findings`, in order, made unique: the second
 /// and later copies of a finding, in line order, get `-2`, `-3`, ….
+///
+/// Pass every finding, before a baseline sets any aside, so that a copy's
+/// suffix does not depend on whether a baseline is applied: [`with_ids`]
+/// does, for pairs to split with [`Baseline::split_by`].
 #[must_use]
 pub fn finding_ids(findings: &[Finding], root: &Path) -> Vec<String> {
     let base: Vec<String> = findings.iter().map(|f| finding_id(f, root)).collect();
@@ -165,6 +169,17 @@ pub fn finding_ids(findings: &[Finding], root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// Each of `findings` paired with its [`finding_ids`] ID, numbered over all
+/// of them. Split the pairs with [`Baseline::split_by`], so a finding keeps
+/// the ID it has without a baseline.
+#[must_use]
+pub fn with_ids(findings: Vec<Finding>, root: &Path) -> Vec<(String, Finding)> {
+    finding_ids(&findings, root)
+        .into_iter()
+        .zip(findings)
+        .collect()
 }
 
 impl Baseline {
@@ -218,6 +233,20 @@ impl Baseline {
     /// are not counted as resolved: they were not looked for.
     #[must_use]
     pub fn split(&self, findings: Vec<Finding>, root: &Path, ran: &BTreeSet<CheckId>) -> Split {
+        self.split_by(findings, |f| f, root, ran)
+    }
+
+    /// [`Baseline::split`] for items that each carry a finding, such as a
+    /// finding paired with its [`finding_ids`] ID: each kept item stays
+    /// whole, in its original order.
+    #[must_use]
+    pub fn split_by<T>(
+        &self,
+        items: Vec<T>,
+        finding: impl Fn(&T) -> &Finding,
+        root: &Path,
+        ran: &BTreeSet<CheckId>,
+    ) -> Split<T> {
         let mut left: BTreeMap<Key, usize> = BTreeMap::new();
         for e in &self.findings {
             *left
@@ -231,13 +260,13 @@ impl Baseline {
         }
         let mut new = Vec::new();
         let mut baselined = 0;
-        for f in findings {
-            match left.get_mut(&match_key(key(&f, root))) {
+        for item in items {
+            match left.get_mut(&match_key(key(finding(&item), root))) {
                 Some(n) if *n > 0 => {
                     *n -= 1;
                     baselined += 1;
                 }
-                _ => new.push(f),
+                _ => new.push(item),
             }
         }
         let resolved = left
@@ -419,6 +448,32 @@ mod tests {
 
         assert_eq!((split.new.len(), split.baselined), (1, 1));
         assert_eq!(split.new[0].location.as_ref().unwrap().line, Some(4));
+    }
+
+    #[test]
+    fn split_by_keeps_each_item_with_its_finding() {
+        let baseline = Baseline::from_findings(
+            &[
+                finding("src/a.rs", 3, "orphan"),
+                finding("src/c.rs", 1, "orphan"),
+            ],
+            root(),
+        );
+        let items = vec![
+            ("first", finding("src/a.rs", 3, "orphan")),
+            ("second", finding("src/a.rs", 7, "orphan")),
+            ("other", finding("src/b.rs", 2, "orphan")),
+        ];
+
+        let split = baseline.split_by(items, |(_, f)| f, root(), &ran());
+
+        let kept: Vec<(&str, Option<usize>)> = split
+            .new
+            .iter()
+            .map(|(tag, f)| (*tag, f.location.as_ref().and_then(|l| l.line)))
+            .collect();
+        assert_eq!(kept, [("second", Some(7)), ("other", Some(2))]);
+        assert_eq!((split.baselined, split.resolved), (1, 1));
     }
 
     #[test]

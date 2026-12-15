@@ -407,6 +407,54 @@ fn spec_body(s: &GenSpec) -> String {
     }
 }
 
+/// The arrow doc of `p.segs[i]` in `layout`.
+fn arrow_doc(p: &GenProject, i: usize, layout: Layout) -> String {
+    let flat = layout == Layout::Flat;
+    let seg = &p.segs[i];
+    let def = POOL[seg.pool];
+    // The flat layout writes bare bullets with a note or a section
+    // after the path, which must not become part of it, or for every
+    // other pool segment (the nested one included, whose files only
+    // its arrow doc finds) a references table with a header row, a
+    // pending path, and a label naming two sections.
+    if flat && seg.pool.is_multiple_of(2) {
+        format!(
+            "# {}\n\n## Overview\n\n## References\n\n| Artifact | Location |\n|---|---|\n| HLD sections | `docs/high-level-design.md` |\n| LLD | `{}` |\n| EARS specs | `{}` §Specs, pending `docs/specs/later-specs.md` |\n| Design spec | `docs/notes.md` |\n| Tests | (none yet) |\n",
+            def.id,
+            def.design_rel_in(layout),
+            def.specs_rel_in(layout)
+        )
+    } else if flat {
+        // After the first segment, a bullet-list arrow doc also lists
+        // the previous segment's files, which then belong to both.
+        let (shared_lld, shared_ears) = match i.checked_sub(1) {
+            Some(j) => {
+                let prev = POOL[p.segs[j].pool];
+                (
+                    format!("- `{}`\n", prev.design_rel_in(layout)),
+                    format!("- `{}`\n", prev.specs_rel_in(layout)),
+                )
+            }
+            None => (String::new(), String::new()),
+        };
+        format!(
+            "# {}\n\n## Overview\n\n## References\n\n### LLD\n- {} (the design)\n{}\n### EARS\n- {} §Specs\n{}",
+            def.id,
+            def.design_rel_in(layout),
+            shared_lld,
+            def.specs_rel_in(layout),
+            shared_ears
+        )
+    } else {
+        format!(
+            "# {}\n\n## Overview\n\n## References\n\n### LLD\n- `{}`\n\n### EARS\n- `{}`\n",
+            def.id,
+            def.design_rel_in(layout),
+            def.specs_rel_in(layout)
+        )
+    }
+}
+
 pub fn write_project(root: &Path, p: &GenProject) {
     write_project_in(root, p, Layout::Tree);
 }
@@ -447,33 +495,7 @@ pub fn write_project_in(root: &Path, p: &GenProject, layout: Layout) {
         write(
             root,
             &format!("docs/arrows/{}/overview.md", def.id),
-            // The flat layout writes bare bullets with a note or a section
-            // after the path, which must not become part of it, or for every
-            // other pool segment (the nested one included, whose files only
-            // its arrow doc finds) a references table with a header row, a
-            // pending path, and a label naming two sections.
-            &if flat && seg.pool % 2 == 0 {
-                format!(
-                    "# {}\n\n## Overview\n\n## References\n\n| Artifact | Location |\n|---|---|\n| HLD sections | `docs/high-level-design.md` |\n| LLD | `{}` |\n| EARS specs | `{}` §Specs, pending `docs/specs/later-specs.md` |\n| Design spec | `docs/notes.md` |\n| Tests | (none yet) |\n",
-                    def.id,
-                    def.design_rel_in(layout),
-                    def.specs_rel_in(layout)
-                )
-            } else if flat {
-                format!(
-                    "# {}\n\n## Overview\n\n## References\n\n### LLD\n- {} (the design)\n\n### EARS\n- {} §Specs\n",
-                    def.id,
-                    def.design_rel_in(layout),
-                    def.specs_rel_in(layout)
-                )
-            } else {
-                format!(
-                    "# {}\n\n## Overview\n\n## References\n\n### LLD\n- `{}`\n\n### EARS\n- `{}`\n",
-                    def.id,
-                    def.design_rel_in(layout),
-                    def.specs_rel_in(layout)
-                )
-            },
+            &arrow_doc(p, i, layout),
         );
         let section = match seg.decisions {
             Decisions::Missing => "",

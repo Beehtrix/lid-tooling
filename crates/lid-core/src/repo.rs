@@ -19,7 +19,7 @@
 //! adapters, not of the model.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{LidError, Result};
 use crate::model::{
@@ -43,6 +43,24 @@ pub enum Layout {
     /// Schema 1: flat `docs/specs/*.md` spec files and `docs/llds/*.md`
     /// design docs, plus any file an arrow doc lists under EARS or LLD.
     Flat,
+}
+
+/// An artifact discovery refused to load because it leads outside the
+/// project or to a hidden path. The `schema` check reports each one as a
+/// warning. Neither variant holds the resolved target: what was refused is
+/// named only by what the project itself contains.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Skipped {
+    /// A visible-named symlink inside the project, found by a walk or as the
+    /// root HLD, whose target is outside the project or hidden. `path` is
+    /// the link's own absolute path under the root.
+    Link { path: PathBuf },
+    /// An `### HLD`, `### LLD` or `### EARS` reference in the arrow doc at
+    /// `arrow_doc` that leaves the project, names a hidden path, or passes
+    /// through an in-project link that leads out (unless a walk already
+    /// reported that link). `raw` is the bullet as written.
+    Reference { arrow_doc: PathBuf, raw: String },
 }
 
 impl Layout {
@@ -76,6 +94,9 @@ pub struct LidRepo {
     /// a design doc. `None` when the file does not exist. Kept apart from
     /// `llds` so the per-node design-doc checks do not apply to it.
     pub root_hld: Option<LldDoc>,
+    /// Links and references discovery refused to load, sorted and without
+    /// duplicates. See [`Skipped`].
+    pub skipped: Vec<Skipped>,
 }
 
 impl LidRepo {
@@ -123,26 +144,24 @@ impl LidRepo {
             });
         }
 
+        let mut skipped = Vec::new();
         let arrow_docs = load_md_tree(
             &root,
             &root.join("docs").join("arrows"),
             ".md",
             parse::markdown::load_arrow_doc,
+            &mut skipped,
         )?;
         let (specs, llds) = match Layout::for_schema(index.schema_version) {
             Some(Layout::Flat) => {
                 let docs = root.join("docs");
                 let ears = arrow_docs.iter().flat_map(|a| &a.references.ears);
                 let lld = arrow_docs.iter().flat_map(|a| &a.references.lld);
+                let spec_paths = flat_paths(&root, &docs.join("specs"), ears, &mut skipped)?;
+                let lld_paths = flat_paths(&root, &docs.join("llds"), lld, &mut skipped)?;
                 (
-                    load_paths(
-                        &flat_paths(&root, &docs.join("specs"), ears)?,
-                        parse::markdown::load_spec_file,
-                    )?,
-                    load_paths(
-                        &flat_paths(&root, &docs.join("llds"), lld)?,
-                        parse::markdown::load_lld,
-                    )?,
+                    load_paths(&spec_paths, parse::markdown::load_spec_file)?,
+                    load_paths(&lld_paths, parse::markdown::load_lld)?,
                 )
             }
             _ => (
@@ -151,12 +170,14 @@ impl LidRepo {
                     &root.join("docs").join("intent"),
                     "-specs.md",
                     parse::markdown::load_spec_file,
+                    &mut skipped,
                 )?,
                 load_md_tree(
                     &root,
                     &root.join("docs").join("intent"),
                     "-design.md",
                     parse::markdown::load_lld,
+                    &mut skipped,
                 )?,
             ),
         };
@@ -165,13 +186,36 @@ impl LidRepo {
             &root,
             &parse::source::PathClassifier::from_arrow_docs(&arrow_docs),
         );
-        let decision_docs = collect_decision_docs(&root)?;
+        let decision_docs = collect_decision_docs(&root, &mut skipped)?;
         let hld_path = root.join("docs").join("high-level-design.md");
-        let root_hld = if hld_path.is_file() && inside_root(&root, &hld_path) {
+        let root_hld = if !inside_root(&root, &hld_path) {
+            note_link(&hld_path, &mut skipped);
+            None
+        } else if hld_path.is_file() {
             Some(parse::markdown::load_lld(&hld_path)?)
         } else {
             None
         };
+        // After every walk, so a reference through a link a walk already
+        // reported is not reported twice.
+        for doc in &arrow_docs {
+            let refs = &doc.references;
+            for raw in refs.hld.iter().chain(&refs.lld).chain(&refs.ears) {
+                let report = match refusal(&root, raw) {
+                    None => false,
+                    Some(Refusal::Link(link)) => !skipped.contains(&Skipped::Link { path: link }),
+                    Some(Refusal::Outside | Refusal::Hidden) => true,
+                };
+                if report {
+                    skipped.push(Skipped::Reference {
+                        arrow_doc: doc.path.clone(),
+                        raw: raw.clone(),
+                    });
+                }
+            }
+        }
+        skipped.sort();
+        skipped.dedup();
 
         Ok(Self {
             root,
@@ -182,6 +226,7 @@ impl LidRepo {
             citations,
             decision_docs,
             root_hld,
+            skipped,
         })
     }
 }
@@ -221,21 +266,27 @@ fn find_root(start: &Path) -> Result<PathBuf> {
 
 /// A schema-1 project's files of one kind: every Markdown file under `dir`,
 /// and every existing Markdown file inside the project that an arrow doc
-/// lists in `refs`, sorted and without duplicates.
+/// lists in `refs`, sorted and without duplicates. A listed path with a
+/// [`refusal`] is not loaded; [`LidRepo::discover`] records it.
 fn flat_paths<'a>(
     root: &Path,
     dir: &Path,
     refs: impl Iterator<Item = &'a String>,
+    skipped: &mut Vec<Skipped>,
 ) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
-    if dir.is_dir() {
-        collect_md_paths(root, dir, ".md", &mut paths)?;
+    if walkable(root, dir, skipped) {
+        collect_md_paths(root, dir, ".md", &mut paths, skipped)?;
     }
     for raw in refs {
-        let Some(rel) = parse::markdown::arrow_ref_path(raw) else {
+        if refusal(root, raw).is_some() {
+            continue;
+        }
+        let Some(p) = parse::markdown::arrow_ref_path(raw)
+            .and_then(|rel| lexically_under_root(root, Path::new(rel)))
+        else {
             continue;
         };
-        let p = root.join(rel);
         if p.is_file()
             && inside_root(root, &p)
             && p.extension().and_then(|e| e.to_str()) == Some("md")
@@ -259,15 +310,21 @@ where
 /// Recursively walk `dir`, loading every `*.md` file whose name ends with
 /// `suffix` (pass `".md"` to match all markdown files). Skips README.md and
 /// `_`-prefixed files. Results are sorted by path for deterministic ordering.
-fn load_md_tree<T, F>(root: &Path, dir: &Path, suffix: &str, load: F) -> Result<Vec<T>>
+fn load_md_tree<T, F>(
+    root: &Path,
+    dir: &Path,
+    suffix: &str,
+    load: F,
+    skipped: &mut Vec<Skipped>,
+) -> Result<Vec<T>>
 where
     F: Fn(&Path) -> Result<T>,
 {
-    if !dir.is_dir() {
+    if !walkable(root, dir, skipped) {
         return Ok(Vec::new());
     }
     let mut paths: Vec<PathBuf> = Vec::new();
-    collect_md_paths(root, dir, suffix, &mut paths)?;
+    collect_md_paths(root, dir, suffix, &mut paths, skipped)?;
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
@@ -292,7 +349,117 @@ pub(crate) fn inside_root(root: &Path, path: &Path) -> bool {
     visible_under_root(path) && fs::canonicalize(path).is_ok_and(|real| visible_under_root(&real))
 }
 
-fn collect_md_paths(root: &Path, dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) -> Result<()> {
+/// Record `path`, which discovery refused, in `skipped` when it is a symlink
+/// whose own name could be an artifact: a visible `.md` file that is not
+/// `README.md` or `_`-prefixed, or a name with no extension, which could be
+/// a folder. Only the name and the link itself are read, never its target,
+/// so the record is the same whether or not the target exists. A
+/// hidden-named entry is skipped silently, as any hidden file is.
+fn note_link(path: &Path, skipped: &mut Vec<Skipped>) {
+    let visible = path
+        .file_name()
+        .is_some_and(|n| !n.to_string_lossy().starts_with('.'));
+    let could_load = path.extension().is_none()
+        || (path.extension().is_some_and(|e| e == "md") && !is_non_artifact_filename(path));
+    if visible && could_load && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        skipped.push(Skipped::Link {
+            path: path.to_path_buf(),
+        });
+    }
+}
+
+/// Whether a walk may start at `dir`: it is a directory inside the project.
+/// A walk root that is a link leading out is recorded in `skipped`.
+fn walkable(root: &Path, dir: &Path, skipped: &mut Vec<Skipped>) -> bool {
+    if inside_root(root, dir) {
+        dir.is_dir()
+    } else {
+        note_link(dir, skipped);
+        false
+    }
+}
+
+/// `rel` joined to `root` with `.` and `..` resolved by name alone, when the
+/// result stays under `root`; `None` when it climbs out. An absolute `rel`
+/// stands on its own. `rel`'s own components are resolved, so a `..` is
+/// never folded into a verbatim (`\\?\`) root. No filesystem access, so
+/// the answer says nothing about what exists outside the project.
+fn lexically_under_root(root: &Path, rel: &Path) -> Option<PathBuf> {
+    let mut out = if rel.has_root() {
+        PathBuf::new()
+    } else {
+        root.to_path_buf()
+    };
+    for c in rel.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out == root || !out.pop() {
+                    return None;
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.starts_with(root).then_some(out)
+}
+
+/// Why discovery refuses the path an `### HLD`, `### LLD` or `### EARS`
+/// bullet names.
+#[derive(Debug)]
+pub(crate) enum Refusal {
+    /// It leaves the project by name: a `..` above the root, or an absolute
+    /// path outside it.
+    Outside,
+    /// A component below the root is hidden.
+    Hidden,
+    /// It passes through this in-project symlink, which leads outside the
+    /// project, to a hidden path, or nowhere.
+    Link(PathBuf),
+}
+
+/// The [`Refusal`] for an arrow-doc bullet, or `None` when the path it names
+/// may be loaded (or names no path). The answer never depends on what exists
+/// outside the project: names are judged first, then each in-project
+/// component is read with `symlink_metadata`, which does not follow links,
+/// and a link is judged the same whether or not its target exists.
+pub(crate) fn refusal(root: &Path, raw: &str) -> Option<Refusal> {
+    let rel = parse::markdown::arrow_ref_path(raw)?;
+    let Some(lexical) = lexically_under_root(root, Path::new(rel)) else {
+        return Some(Refusal::Outside);
+    };
+    let below = lexical.strip_prefix(root).ok()?;
+    if below
+        .components()
+        .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
+    {
+        return Some(Refusal::Hidden);
+    }
+    let mut at = root.to_path_buf();
+    for c in below.components() {
+        at.push(c);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() && !inside_root(root, &at) => {
+                return Some(Refusal::Link(at));
+            }
+            Ok(_) => {}
+            // Nothing there (or unreadable) inside the project: the rest of
+            // the path cannot lead anywhere, and reference-coherence reports
+            // a missing file.
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn collect_md_paths(
+    root: &Path,
+    dir: &Path,
+    suffix: &str,
+    out: &mut Vec<PathBuf>,
+    skipped: &mut Vec<Skipped>,
+) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|source| LidError::Io {
         path: dir.to_path_buf(),
         source,
@@ -303,10 +470,11 @@ fn collect_md_paths(root: &Path, dir: &Path, suffix: &str, out: &mut Vec<PathBuf
         })?;
         let path = entry.path();
         if !inside_root(root, &path) {
+            note_link(&path, skipped);
             continue;
         }
         if path.is_dir() {
-            collect_md_paths(root, &path, suffix, out)?;
+            collect_md_paths(root, &path, suffix, out, skipped)?;
         } else if path.is_file()
             && path.extension().and_then(|e| e.to_str()) == Some("md")
             && !is_non_artifact_filename(&path)
@@ -327,19 +495,25 @@ fn collect_md_paths(root: &Path, dir: &Path, suffix: &str, out: &mut Vec<PathBuf
 /// * `<root>/docs/decisions/` — project-level decision docs
 /// * `<root>/docs/intent/**/decisions/` — per-node decision docs; the
 ///   segment name is the folder immediately above the `decisions/` directory
-fn collect_decision_docs(root: &Path) -> Result<Vec<DecisionDoc>> {
+fn collect_decision_docs(root: &Path, skipped: &mut Vec<Skipped>) -> Result<Vec<DecisionDoc>> {
     let mut docs: Vec<DecisionDoc> = Vec::new();
 
     // Project-level: docs/decisions/*.md
     let project_dir = root.join("docs").join("decisions");
-    if project_dir.is_dir() {
-        collect_flat_decision_docs(root, &project_dir, &DecisionScope::Project, &mut docs)?;
+    if walkable(root, &project_dir, skipped) {
+        collect_flat_decision_docs(
+            root,
+            &project_dir,
+            &DecisionScope::Project,
+            &mut docs,
+            skipped,
+        )?;
     }
 
     // Per-node: walk docs/intent/ looking for `decisions/` subdirectories
     let intent_dir = root.join("docs").join("intent");
-    if intent_dir.is_dir() {
-        collect_node_decision_docs(root, &intent_dir, &mut docs)?;
+    if walkable(root, &intent_dir, skipped) {
+        collect_node_decision_docs(root, &intent_dir, &mut docs, skipped)?;
     }
 
     docs.sort_by(|a, b| a.path.cmp(&b.path));
@@ -352,6 +526,7 @@ fn collect_flat_decision_docs(
     dir: &Path,
     scope: &DecisionScope,
     out: &mut Vec<DecisionDoc>,
+    skipped: &mut Vec<Skipped>,
 ) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|source| LidError::Io {
         path: dir.to_path_buf(),
@@ -362,8 +537,9 @@ fn collect_flat_decision_docs(
             source,
         })?;
         let path = entry.path();
-        if path.is_file()
-            && inside_root(root, &path)
+        if !inside_root(root, &path) {
+            note_link(&path, skipped);
+        } else if path.is_file()
             && path.extension().and_then(|e| e.to_str()) == Some("md")
             && !is_non_artifact_filename(&path)
         {
@@ -376,7 +552,12 @@ fn collect_flat_decision_docs(
 /// Recursively walk `dir` (under `docs/intent/`). When a subdirectory named
 /// `"decisions"` is found, load its `.md` files with `DecisionScope::Node`
 /// keyed to the parent folder name. All other subdirectories are recursed into.
-fn collect_node_decision_docs(root: &Path, dir: &Path, out: &mut Vec<DecisionDoc>) -> Result<()> {
+fn collect_node_decision_docs(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<DecisionDoc>,
+    skipped: &mut Vec<Skipped>,
+) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|source| LidError::Io {
         path: dir.to_path_buf(),
         source,
@@ -386,7 +567,11 @@ fn collect_node_decision_docs(root: &Path, dir: &Path, out: &mut Vec<DecisionDoc
             source,
         })?;
         let path = entry.path();
-        if !path.is_dir() || !inside_root(root, &path) {
+        if !inside_root(root, &path) {
+            note_link(&path, skipped);
+            continue;
+        }
+        if !path.is_dir() {
             continue;
         }
         if path.file_name().and_then(|n| n.to_str()) == Some("decisions") {
@@ -397,9 +582,15 @@ fn collect_node_decision_docs(root: &Path, dir: &Path, out: &mut Vec<DecisionDoc
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
                 .to_owned();
-            collect_flat_decision_docs(root, &path, &DecisionScope::Node { segment }, out)?;
+            collect_flat_decision_docs(
+                root,
+                &path,
+                &DecisionScope::Node { segment },
+                out,
+                skipped,
+            )?;
         } else {
-            collect_node_decision_docs(root, &path, out)?;
+            collect_node_decision_docs(root, &path, out, skipped)?;
         }
     }
     Ok(())
@@ -912,6 +1103,19 @@ arrows:
         let repo = LidRepo::discover(root).unwrap();
         assert!(repo.root_hld.is_none());
         assert_nothing_from_outside(&repo);
+        let link = |rel: &str| Skipped::Link {
+            path: repo.root.join(rel),
+        };
+        assert_eq!(
+            repo.skipped,
+            vec![
+                link("docs/decisions/linked.md"),
+                link("docs/high-level-design.md"),
+                link("docs/intent/auth/linked-design.md"),
+                link("docs/intent/auth/linked-specs.md"),
+                link("docs/intent/elsewhere"),
+            ]
+        );
 
         let flat = tempfile::tempdir().unwrap();
         let froot = flat.path();
@@ -931,6 +1135,17 @@ arrows:
         symlink(&secret, froot.join("docs/specs/listed.md")).unwrap();
         let repo = LidRepo::discover(froot).unwrap();
         assert_nothing_from_outside(&repo);
+        assert_eq!(
+            repo.skipped,
+            vec![
+                Skipped::Link {
+                    path: repo.root.join("docs/specs/listed.md"),
+                },
+                Skipped::Link {
+                    path: repo.root.join("docs/specs/walked.md"),
+                },
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -997,6 +1212,41 @@ arrows:
                 .all(|p| !p.to_string_lossy().contains("/.old/")),
             "{loaded:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refusal_judges_leaving_and_hidden_by_name_alone() {
+        let root = Path::new("/proj");
+        for inside in [
+            "docs/specs/a.md",
+            "./docs/a.md",
+            "docs/../docs/a.md",
+            "`docs/x/../a.md` (note)",
+            "/proj/docs/a.md",
+            "not a path at all",
+        ] {
+            assert!(refusal(root, inside).is_none(), "{inside}");
+        }
+        for outside in [
+            "../shared/x-specs.md",
+            "docs/../../x.md",
+            "`../x.md` — shared",
+            "/elsewhere/x.md",
+            "/proj/../x.md",
+            "/projector/x.md",
+        ] {
+            assert!(
+                matches!(refusal(root, outside), Some(Refusal::Outside)),
+                "{outside}"
+            );
+        }
+        for hidden in ["docs/.drafts/a.md", "./.env", "docs/x/../.git/config"] {
+            assert!(
+                matches!(refusal(root, hidden), Some(Refusal::Hidden)),
+                "{hidden}"
+            );
+        }
     }
 
     #[test]
@@ -1208,6 +1458,7 @@ arrows:
                 citations: vec![],
                 decision_docs: vec![],
                 root_hld: None,
+                skipped: Vec::new(),
             }
         }
 

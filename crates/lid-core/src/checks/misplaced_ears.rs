@@ -163,6 +163,7 @@ mod tests {
             citations: vec![],
             decision_docs: vec![],
             root_hld,
+            skipped: Vec::new(),
         }
     }
 

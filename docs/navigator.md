@@ -91,7 +91,9 @@ The panel shows a message instead of the graph when:
 
 - **The project does not load.** For example, `index.yaml` has a syntax error or a field of the wrong shape. The
   message is the load error; fix it and save. A bad value, such as an unknown status or a malformed `taxonomy`
-  cluster, does not stop the load: the graph is drawn and the value is reported as a `schema` finding.
+  cluster, does not stop the load: the graph is drawn and the value is reported as a `schema` finding. If loading
+  failed inside `lid-lsp` itself, the message says so and points at its log; the graph comes back with the next
+  successful reload, for example when a file is saved.
 - **`lid-lsp` is too old.** The Navigator needs a `lid-lsp` that advertises Navigator support (0.4 or later). In VS
   Code this usually means `lid.serverPath` points at an old binary; clear the setting to use the bundled one.
 - **`lid-lsp` is not running.** In Orca, it is not on `PATH`. See [Orca](orca.md).

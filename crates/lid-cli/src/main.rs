@@ -22,11 +22,11 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Args, Parser, Subcommand};
-use lid_core::baseline::Baseline;
+use lid_core::baseline::{Baseline, with_ids};
 use lid_core::fix;
 use lid_core::model::{DecisionScope, SpecStatus};
 use lid_core::stamp;
-use lid_core::{CheckId, LidError, LidRepo, Severity};
+use lid_core::{CheckId, Finding, LidError, LidRepo, Severity};
 
 use crate::report::{RenderOptions, json, markdown};
 
@@ -568,6 +568,7 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         return Ok(ExitCode::SUCCESS);
     }
 
+    let mut reported = with_ids(findings, &repo.root);
     let mut summary = None;
     // An explicit --baseline is read from the working directory; the
     // project's settings.baseline from the project root.
@@ -578,14 +579,11 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         (None, true) => None,
     };
     if let Some((path, shown)) = &baseline_path {
-        let text = fs::read_to_string(path)
-            .with_context(|| format!("reading baseline {}", path.display()))?;
-        let baseline = Baseline::parse(&text)
-            .with_context(|| format!("reading baseline {}", path.display()))?;
+        let baseline = read_baseline(path)?;
         let ran =
             lid_core::settings::checks_that_ran(&repo, only.as_ref(), with_base, with_results);
-        let split = baseline.split(findings, &repo.root, &ran);
-        findings = split.new;
+        let split = baseline.split_by(reported, |(_, f)| f, &repo.root, &ran);
+        reported = split.new;
         summary = Some(json::BaselineSummary {
             path: shown.clone(),
             baselined: split.baselined,
@@ -593,11 +591,13 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         });
     }
 
+    let any_at_or_above = reported.iter().any(|(_, f)| f.severity >= fail_threshold);
     if as_json {
-        let rendered = json::render(&findings, &repo.root, summary.as_ref())
+        let rendered = json::render(&reported, &repo.root, summary.as_ref())
             .context("rendering JSON report")?;
         println!("{rendered}");
     } else {
+        let findings: Vec<Finding> = reported.into_iter().map(|(_, f)| f).collect();
         let opts = RenderOptions::from_stdout();
         let rendered = markdown::render(&repo, &findings, opts);
         print!("{rendered}");
@@ -619,12 +619,17 @@ fn cmd_check(root: Option<&Path>, as_json: bool, args: &CheckArgs) -> Result<Exi
         }
     }
 
-    let any_at_or_above = findings.iter().any(|f| f.severity >= fail_threshold);
     Ok(if any_at_or_above {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn read_baseline(path: &Path) -> Result<Baseline> {
+    let context = || format!("reading baseline {}", path.display());
+    let text = fs::read_to_string(path).with_context(context)?;
+    Baseline::parse(&text).with_context(context)
 }
 
 fn cmd_fix(root: Option<&Path>, as_json: bool, args: &FixArgs) -> Result<ExitCode> {

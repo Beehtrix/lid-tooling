@@ -74,6 +74,7 @@ mod tests {
     fn make_repo(root: PathBuf, spec_files: Vec<SpecFile>) -> LidRepo {
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),

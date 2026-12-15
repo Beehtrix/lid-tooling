@@ -74,7 +74,13 @@ fn check_category(
     bullets: &[String],
     findings: &mut Vec<Finding>,
 ) {
+    // An artifact reference discovery refuses is reported by `schema`;
+    // probing whether it exists would tell what is outside the project.
+    let loaded = matches!(category, "HLD" | "LLD" | "EARS");
     for raw in bullets {
+        if loaded && crate::repo::refusal(&repo.root, raw).is_some() {
+            continue;
+        }
         let Some(resolved) = resolve_arrow_ref(repo, raw) else {
             continue;
         };
@@ -162,6 +168,7 @@ mod tests {
 
         let repo = LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),
@@ -366,6 +373,7 @@ mod tests {
         );
         let repo = LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),

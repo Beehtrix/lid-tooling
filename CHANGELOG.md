@@ -38,7 +38,7 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   `index.yaml`, read by `lidc check`, `lid_check` and `lid-lsp`, so the editor shows failing tests (`proven-coverage`)
   and lost links (`lost-links`) too. Explicit `--results`/`--base` (or `results`/`base` on `lid_check`) win;
   `--no-results` and `--no-base` turn the settings off, as does an `--only` or `checks` that leaves out their check.
-  `lid-lsp` logs and skips results or a revision it cannot read; `lidc` and `lid_check` report them as errors.
+  Results or a revision that cannot be read are errors in all three; `lid-lsp` shows the other findings too.
 - `schema_version: 1` projects (LID 1.0 and 1.1's flat `docs/specs/` and `docs/llds/` layout) load and are checked
   like version 2 ones, instead of being refused. Adding a segment or creating a design doc still needs version 2.
 - `lidc stamp [ID…] [--verdict TEXT]` (and the `lid_stamp` MCP tool) records, in `docs/arrows/stamps.yaml`, a hash
@@ -80,8 +80,20 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
 
 ### Changed
 
+- Discovery now reports what it refuses to load instead of dropping it silently: a visible-named symlink that
+  leads outside the project or to a hidden path, and an arrow doc's `### HLD`, `### LLD` or `### EARS` reference
+  that leaves the project (`../shared/x-specs.md`), are each a `schema` warning in `lidc check`, `lid_check` and
+  the editor. The warning names the link or the reference as written, never its target or content, and
+  `reference-coherence` no longer checks whether such a reference exists, so neither reveals what is outside the
+  project. Plain hidden files and directories are still skipped without a word.
+- lid-core: `LidRepo` has a new public field, `skipped: Vec<Skipped>`, listing those links and references, and
+  `lid_core::Skipped` is a new public enum. Code that builds a `LidRepo` with a struct literal must add the field
+  (`skipped: Vec::new()`).
 - `lid-lsp` answers references, rename and code-action requests, which read every file citing a spec, on a blocking
   thread, so on a large project they no longer hold up the async workers serving other requests.
+- A `settings.results` or `settings.base` that `lid-lsp` cannot apply is reported as a `schema` error on its line of
+  `index.yaml` (`results:` or `base:`), instead of only in the log, as `lidc check` fails on it: a failing test or a
+  lost link no longer looks clean in the editor.
 - A `settings.baseline` that `lid-lsp` cannot read is reported as a `schema` error on the `baseline:` line of
   `index.yaml`, instead of only in the log, so the editor says why it shows every finding while `lidc check` fails.
 - When `lid-lsp` offers no next spec ID on a new spec line, it logs why at debug level (`RUST_LOG=lid_lsp=debug`):
@@ -153,6 +165,23 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   failed.
 - Discovery no longer walks a hidden-named symlink to a visible folder (`docs/intent/.old -> auth`), which loaded its
   specs twice.
+- The IntelliJ real-IDE suite (`e2e/run-ui-tests.sh`) waits for the IDE to exit before it deletes the project copy.
+  IntelliJ writes the project's `.idea` while it shuts down, so deleting at once could fail with "Directory not
+  empty" and turn a passing suite into a failed job. An IDE still running after `UI_IDE_EXIT_TIMEOUT` seconds
+  (default 30) is killed, and a copy or log that cannot be removed is reported without changing the exit status.
+- `lid-lsp` watches the files of a `settings.results` entry whose literal part holds a `}` (`out}/*.xml`), the files
+  of one with `.` components (`r/./*.xml`), and the git refs of `settings.base` in a directory whose name holds `[`,
+  `{` or `}`, as it watches the paths arrow docs declare: it no longer registers a watcher glob that matches nothing
+  or that a client may reject.
+- An `index.yaml` with `schema_version` that lists its segments under `segments:` instead of `arrows:` no longer
+  loads silently as a project with no segments: the `schema` check reports it as an error.
+- In a schema-1 project, `lidc impact` and `lid_impact` report every segment whose arrow doc lists a changed specs file
+  or design doc, and their dependents, instead of only the first segment in ID order. A code file citing a spec in such
+  a file touches all of those segments too.
+- A baseline no longer renumbers the copies of a finding: `lidc check --json` and `lid_check` number the `-2`, `-3`, …
+  suffixes of finding IDs over every finding, before the baseline sets any aside, so a finding has the same ID with or
+  without the baseline. In a baselined run, a copy after a baselined one changes its ID once, to the one it has
+  without the baseline.
 - `lidc check --base` works when run from a git hook. Git exports `GIT_DIR` to hooks, which pointed `git archive` at
   the wrong repository.
 - `install.sh` and `install.ps1` download and verify every requested binary before installing any, as documented,
@@ -164,7 +193,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   workspace: it is hidden until the new workspace's `lid-lsp` reports.
 - When loading the project fails inside `lid-lsp` itself, the status bar shows a load error pointing at the log instead
   of waiting for a first check that never comes, and a Navigator command whose edit was written but whose reload
-  failed answers with a `warning` and still sends `lid/graphChanged`, instead of reporting plain success.
+  failed answers with a `warning` and still sends `lid/graphChanged`, instead of reporting plain success. `lid/graph`
+  then answers the load error until the next successful reload, instead of the graph from before the edit.
 - With `settings.results` or `settings.base`, `lid-lsp` refreshes `proven-coverage` and `lost-links` when the tests are
   re-run or the base branch moves: it watches the JUnit files `settings.results` names and the git refs, and extracts
   the base revision with `git archive` only when the commit it names has moved, not on every reload.
@@ -340,6 +370,8 @@ of the upstream LID project. `PATCH` increments are tooling-only fixes.
   or dropped.
 - lid-lsp no longer reloads the project when a JSON file it does not read changes (build output, hidden editor
   settings).
+- `lid-lsp` no longer reloads when a build or a package install writes code under an ignored directory (`target/`,
+  `node_modules/`).
 - VS Code and IntelliJ now open JSON files with lid-lsp, so `"spec_ids"` entries in eval files get hover, go to
   definition, diagnostics, the add-spec quick fix and highlighting.
 - Intent Navigator: the graph re-fits when the panel is resized until you pan or zoom (Orca sized its panel after

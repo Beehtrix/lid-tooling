@@ -220,6 +220,7 @@ mod tests {
 
         LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),
@@ -404,6 +405,7 @@ mod tests {
 
         let repo = LidRepo {
             root_hld: None,
+            skipped: Vec::new(),
             root,
             index: ArrowIndex {
                 problems: Vec::new(),

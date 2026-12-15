@@ -1015,6 +1015,50 @@ fn a_baseline_gates_only_on_new_findings() {
     assert_eq!(v["baseline"]["resolved"], 1, "{v}");
 }
 
+/// The `(line, id)` of each finding in a `--json` report.
+fn lines_and_ids(v: &serde_json::Value) -> Vec<(u64, String)> {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["location"]["line"].as_u64().unwrap(),
+                f["id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+// @spec CLI-019
+#[test]
+fn a_baselined_copy_keeps_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_minimal_repo(root, "");
+    fs::write(root.join("src.ts"), "// @spec AUTH-099\n").unwrap();
+    let baseline = root.join("lid-baseline.json");
+    let b = baseline.to_str().unwrap();
+    let (code, v) = check_with(root, &["--write-baseline", b]);
+    assert_eq!(code, Some(0), "{v}");
+    fs::write(
+        root.join("src.ts"),
+        "// @spec AUTH-099\n\n\n// @spec AUTH-099\n",
+    )
+    .unwrap();
+
+    let (_, without) = check_with(root, &["--no-baseline"]);
+    let (_, with) = check_with(root, &["--baseline", b]);
+
+    let all = lines_and_ids(&without);
+    let lines: Vec<u64> = all.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [1, 4], "{without}");
+    let second = format!("{}-2", all[0].1);
+    assert_eq!(all[1].1, second, "{without}");
+    assert_eq!(with["baseline"]["baselined"], 1, "{with}");
+    assert_eq!(lines_and_ids(&with), [(4, second)], "{with}");
+}
+
 #[test]
 fn an_unreadable_baseline_is_an_error() {
     let dir = tempfile::tempdir().unwrap();

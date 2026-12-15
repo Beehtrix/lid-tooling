@@ -10,7 +10,8 @@
 //! }
 //! ```
 //!
-//! Each finding is `id` (see [`lid_core::baseline::finding_ids`]) and the
+//! Each finding is `id` (see [`lid_core::baseline::finding_ids`], numbered
+//! over every finding before a baseline split) and the
 //! shape defined in `lid_core::checks`, with paths relative to the project
 //! root. It omits `location` / `spec` / `remediation` when absent (the model
 //! uses `skip_serializing_if = "Option::is_none"`), so consumers can
@@ -20,7 +21,6 @@ use std::collections::BTreeMap;
 
 use std::path::Path;
 
-use lid_core::baseline::finding_ids;
 use lid_core::{Finding, Severity};
 use serde::Serialize;
 
@@ -63,14 +63,15 @@ struct Summary {
     by_check: BTreeMap<&'static str, usize>,
 }
 
-/// Render `findings` as pretty-printed JSON with a stable schema.
+/// Render `findings`, each with its ID, as pretty-printed JSON with a
+/// stable schema.
 ///
 /// # Errors
 /// Returns `serde_json::Error` only in the theoretical case that
 /// serialisation fails; the value types involved here are all
 /// owned-string / numeric so practical callers can `unwrap` safely.
 pub fn render(
-    findings: &[Finding],
+    findings: &[(String, Finding)],
     root: &Path,
     baseline: Option<&BaselineSummary>,
 ) -> Result<String, serde_json::Error> {
@@ -81,11 +82,10 @@ pub fn render(
         },
         summary: build_summary(findings),
         baseline,
-        findings: finding_ids(findings, root)
-            .into_iter()
-            .zip(findings)
+        findings: findings
+            .iter()
             .map(|(id, f)| Reported {
-                id,
+                id: id.clone(),
                 finding: f.clone().relative_to(root),
             })
             .collect(),
@@ -93,10 +93,10 @@ pub fn render(
     serde_json::to_string_pretty(&report)
 }
 
-fn build_summary(findings: &[Finding]) -> Summary {
+fn build_summary(findings: &[(String, Finding)]) -> Summary {
     let mut by_severity: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut by_check: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for f in findings {
+    for (_, f) in findings {
         *by_severity.entry(severity_key(f.severity)).or_default() += 1;
         *by_check.entry(f.check.as_str()).or_default() += 1;
     }
@@ -142,7 +142,9 @@ mod tests {
     }
 
     fn json(findings: &[Finding]) -> Value {
-        serde_json::from_str(&render(findings, Path::new("/repo"), None).unwrap()).unwrap()
+        let root = Path::new("/repo");
+        let reported = lid_core::baseline::with_ids(findings.to_vec(), root);
+        serde_json::from_str(&render(&reported, root, None).unwrap()).unwrap()
     }
 
     #[test]
@@ -238,7 +240,10 @@ mod tests {
     #[test]
     fn output_is_pretty_printed_with_newlines() {
         let s = render(
-            &[finding(Severity::Error, CheckId::Schema, "x")],
+            &[(
+                "id".to_owned(),
+                finding(Severity::Error, CheckId::Schema, "x"),
+            )],
             Path::new("/repo"),
             None,
         )

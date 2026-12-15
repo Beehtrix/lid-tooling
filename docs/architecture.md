@@ -79,7 +79,9 @@ one loaded snapshot of the project.
 (`index.yaml`, `stamps.yaml`), YAML eval cases under an `evals` directory, `**/*.json`, and every extension `lid-core`
 counts as code (`CODE_EXTENSIONS` in `crates/lid-core/src/parse/source.rs`). With `settings.results` or `settings.base` it
 also watches the JUnit files and the git refs they read, and it keeps the base project by commit, so a reload that
-has not moved the base skips `git archive`. Bursts of changes are debounced: the reload runs 300 ms after the last one. Each reload
+has not moved the base skips `git archive`. A batch of changes made up only of JSON and code files the citation scan
+skips (ignored, hidden, in a nested project or outside the project, such as build output under `target/`), other than the baseline, reloads
+nothing; any other file always reloads. Bursts of changes are debounced: the reload runs 300 ms after the last one. Each reload
 runs the project's checks (`settings.checks`, else all but the opt-in ones), sets aside what `settings.baseline` records, and publishes the findings per file, for open and closed files alike. A finding that involves a second
 place, such as the first definition of a duplicated spec ID, carries it as the diagnostic's related information. Open
 buffers are also checked as you type, for unknown citations, uncovered specs and out-of-date markers. A reload that has
@@ -97,7 +99,7 @@ advertises `capabilities.experimental.lidNavigator.version = 1`.
 
 | Message | Direction | Purpose |
 |---------|-----------|---------|
-| `lid/graph` | request, client → server | Returns the graph: nodes with status, spec counts and files; `blocks` and `child` edges; clusters |
+| `lid/graph` | request, client → server | Returns the graph: nodes with status, spec counts and files; `blocks` and `child` edges; clusters. While the last load failed, or panicked inside the server, it answers that load error (an internal error) instead of a graph, until a load succeeds; it does not retry discovery |
 | `workspace/executeCommand` | request, client → server | One of `lid.navigator.addSegment`, `updateSegment`, `removeConnection`, `addSpec`, `setSpecStatus`, each taking one object argument and returning `{ message }`, plus a `warning` when the edit was written but reloading the project after it failed (the client is still sent `lid/graphChanged`) |
 | `lid/graphChanged` | notification, server → client | Sent after every reload; the client asks for the graph again |
 | `lid/checkSummary` | notification, server → client | The counts of errors, warnings and infos, per file and in total, for a status bar. Sent only when the client passes `initializationOptions.checkSummary: true`, and only when the counts change. The counts are those of the last load, so `staleness` warnings from unsaved edits show in the diagnostics before they do here. A load that fails inside the server itself is a `loadError` whose message points at the log |

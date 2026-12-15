@@ -437,6 +437,123 @@ fn impact_in_a_schema_1_project_reads_a_bare_listed_path_up_to_its_first_space()
     );
 }
 
+/// A schema-1 project where the `auth` and `billing` arrow docs both list
+/// `docs/specs/shared.md` under `### EARS` and `docs/llds/shared.md` under
+/// `### LLD`; `report` lists only `docs/specs/billing.md`, which is named
+/// after `billing`. `auth` blocks `report` and `billing` blocks `archive`.
+fn shared_listing_project() -> (tempfile::TempDir, LidRepo) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "docs/arrows/index.yaml",
+        "schema_version: 1\narrows:\n  auth:\n    status: MAPPED\n    detail: auth.md\n    blocks: [report]\n  billing:\n    status: MAPPED\n    detail: billing.md\n    blocks: [archive]\n  report:\n    status: MAPPED\n    detail: report.md\n  archive:\n    status: MAPPED\n    detail: archive.md\n",
+    );
+    let shared =
+        "## References\n\n### LLD\n- `docs/llds/shared.md`\n\n### EARS\n- `docs/specs/shared.md`\n";
+    write(root, "docs/arrows/auth.md", &format!("# auth\n\n{shared}"));
+    write(
+        root,
+        "docs/arrows/billing.md",
+        &format!("# billing\n\n{shared}"),
+    );
+    write(
+        root,
+        "docs/arrows/report.md",
+        "# report\n\n## References\n\n### EARS\n- docs/specs/billing.md\n",
+    );
+    write(root, "docs/arrows/archive.md", "# archive\n");
+    write(
+        root,
+        "docs/specs/shared.md",
+        "# shared\n\n- [x] **SHARED-001**: The system shall share.\n",
+    );
+    write(root, "docs/llds/shared.md", "# Shared design\n");
+    write(
+        root,
+        "docs/specs/billing.md",
+        "# billing\n\n- [x] **BILL-001**: The system shall bill.\n",
+    );
+    write(root, "src/share.rs", "// @spec SHARED-001\nfn share() {}\n");
+    let repo = LidRepo::discover(root).unwrap();
+    (dir, repo)
+}
+
+fn impact_segments(repo: &LidRepo, file: &str) -> (Vec<String>, Vec<String>) {
+    let imp = repo.impact(&[PathBuf::from(file)], false);
+    (
+        imp.segments.iter().map(ToString::to_string).collect(),
+        imp.dependents.iter().map(ToString::to_string).collect(),
+    )
+}
+
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_reports_every_segment_listing_a_file() {
+    let (_d, repo) = shared_listing_project();
+    assert_eq!(
+        impact_segments(&repo, "docs/specs/shared.md"),
+        (
+            vec!["auth".into(), "billing".into()],
+            vec!["archive".into(), "report".into()]
+        )
+    );
+}
+
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_reports_every_segment_listing_a_design_doc() {
+    let (_d, repo) = shared_listing_project();
+    assert_eq!(
+        impact_segments(&repo, "docs/llds/shared.md"),
+        (
+            vec!["auth".into(), "billing".into()],
+            vec!["archive".into(), "report".into()]
+        )
+    );
+}
+
+// @spec CLI-016
+#[test]
+fn impact_of_code_citing_a_spec_in_a_shared_specs_file_reports_every_listing_segment() {
+    let (_d, repo) = shared_listing_project();
+    assert_eq!(
+        impact_segments(&repo, "src/share.rs"),
+        (
+            vec!["auth".into(), "billing".into()],
+            vec!["archive".into(), "report".into()]
+        )
+    );
+}
+
+/// A schema-2 project ignores arrow-doc listings for segment ownership:
+/// `task/task-specs.md`, listed by `report`'s arrow doc too, stays `task`'s.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_2_project_maps_a_file_two_arrow_docs_list_to_its_own_segment() {
+    let (dir, _) = project();
+    let listing = "# x\n\n## References\n\n### EARS\n- `docs/intent/task/task-specs.md`\n";
+    write(dir.path(), "docs/arrows/task/overview.md", listing);
+    write(dir.path(), "docs/arrows/report/overview.md", listing);
+    let repo = LidRepo::discover(dir.path()).unwrap();
+    assert_eq!(
+        impact_segments(&repo, "docs/intent/task/task-specs.md").0,
+        ["task"]
+    );
+}
+
+/// The listing beats the name match: `docs/specs/billing.md`, listed only by
+/// `report`, belongs to `report` and not to `billing`.
+// @spec CLI-016
+#[test]
+fn impact_in_a_schema_1_project_prefers_the_listing_segments_over_the_name_match() {
+    let (_d, repo) = shared_listing_project();
+    assert_eq!(
+        impact_segments(&repo, "docs/specs/billing.md"),
+        (vec!["report".into()], vec![])
+    );
+}
+
 #[test]
 fn impact_keeps_a_path_that_escapes_the_root_unmapped() {
     let (_d, repo) = project();
