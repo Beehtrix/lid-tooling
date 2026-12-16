@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 
 /** Choosing the Navigator's DevTools target; needs no IDE. */
@@ -40,7 +41,41 @@ class CdpTargetsTest {
     }
 
     @Test
-    fun noTargetIsNull() {
-        assertNull(Cdp.firstAccepted(listOf("ws://refused"), { throw IOException("refused") }, { _: AutoCloseable -> true }))
+    fun allTargetsUnreachableThrowsTheCause() {
+        val failure = assertThrows<IOException> {
+            Cdp.firstAccepted(
+                listOf("ws://a", "ws://b"),
+                connect = { url -> throw IOException("refused $url") },
+                accepts = { _: AutoCloseable -> true },
+            )
+        }
+        assertEquals("refused ws://b", failure.message)
+        assertEquals(listOf("refused ws://a"), failure.suppressed.map { it.message })
+    }
+
+    @Test
+    fun aTargetCheckThatThrowsIsReportedWhenNoneIsTaken() {
+        val closed = mutableListOf<String>()
+        val failure = assertThrows<IllegalStateException> {
+            Cdp.firstAccepted(
+                listOf("ws://broken"),
+                connect = { url -> Target(url, closed) },
+                accepts = { error("eval failed") },
+            )
+        }
+        assertEquals("eval failed", failure.message)
+        assertEquals(listOf("ws://broken"), closed)
+    }
+
+    @Test
+    fun reachableTargetsThatDoNotMatchAreNull() {
+        val closed = mutableListOf<String>()
+        val found = Cdp.firstAccepted(
+            listOf("ws://first", "ws://second"),
+            connect = { url -> Target(url, closed) },
+            accepts = { false },
+        )
+        assertNull(found)
+        assertEquals(listOf("ws://first", "ws://second"), closed)
     }
 }

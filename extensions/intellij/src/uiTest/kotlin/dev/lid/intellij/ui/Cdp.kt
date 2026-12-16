@@ -82,7 +82,11 @@ class Cdp private constructor(private val ws: WebSocket, private val pending: Co
     companion object {
         private val http = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
 
-        /** Attach to the first page target for which [isTarget] evaluates truthy. */
+        /**
+         * Attach to the first page target for which [isTarget] evaluates truthy.
+         * Returns null only when no target matches; throws the last failure when
+         * no target matched and at least one target could not be reached or checked.
+         */
         fun attach(port: Int, isTarget: String): Cdp? {
             val list = http.newCall(Request.Builder().url("http://127.0.0.1:$port/json").build()).execute().use {
                 JsonParser.parseString(it.body!!.string()).asJsonArray
@@ -96,14 +100,33 @@ class Cdp private constructor(private val ws: WebSocket, private val pending: Co
         /**
          * The first of [urls] that [connect] reaches and [accepts] takes. A
          * target that refuses or times out is skipped, so it cannot hide the
-         * ones after it.
+         * ones after it. When no target is taken and any failed, the last
+         * failure is thrown with the earlier ones suppressed; null means every
+         * target was reached and none matched.
          */
         internal fun <T : AutoCloseable> firstAccepted(urls: List<String>, connect: (String) -> T, accepts: (T) -> Boolean): T? {
+            var failure: Exception? = null
+            fun record(e: Exception) {
+                failure?.let { e.addSuppressed(it) }
+                failure = e
+            }
             for (url in urls) {
-                val target = runCatching { connect(url) }.getOrNull() ?: continue
-                if (runCatching { accepts(target) }.getOrDefault(false)) return target
+                val target = try {
+                    connect(url)
+                } catch (e: Exception) {
+                    record(e)
+                    continue
+                }
+                val taken = try {
+                    accepts(target)
+                } catch (e: Exception) {
+                    record(e)
+                    false
+                }
+                if (taken) return target
                 target.close()
             }
+            failure?.let { throw it }
             return null
         }
 
